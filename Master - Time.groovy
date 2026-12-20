@@ -39,7 +39,7 @@ definition(
 // 5 for debug + trace + info + errors + warnings
 // 6 for debug + trace + info + errors + warnings + UI field labels
 def getLogLevel(){
-    return 5
+    return 3
 }
 
 setUILinks()
