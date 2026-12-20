@@ -13,11 +13,10 @@
 *
 *  Name: Master - Time
 *  Source: https://github.com/roguetech2/hubitat/edit/master/Master%20-%20Time.groovy
-*  Version: 0.7.2.46
+*  Version: 0.7.2.47
 *
 ***********************************************************************************************************************/
 
-// TO-DO: Allow selecting rooms??
 
 definition(
     name: 'Master - Time',
@@ -38,17 +37,28 @@ definition(
 // 3 for info + errors + warnings
 // 4 for trace + info + errors + warnings
 // 5 for debug + trace + info + errors + warnings
+// 6 for debug + trace + info + errors + warnings + UI field labels
 def getLogLevel(){
-    return 2
+    return 5
 }
 
 setUILinks()
 
 preferences {
     if(!settings) settings = [:]
-    thisType = 'schedule'
+    thisAppType = 'schedule'
     thisDescription = 'schedule'        // Used with schedule, people, ifMode
     thisDescriptionPlural = 'schedule'
+
+    anyErrors = false
+    
+    ttime = [:]		//Complete is all fields entered, valid is complete with all fields valid, time is actual time
+    ttime['start'] = [:]
+    ttime['stop'] = [:]
+    ttime['start']['dateTime'] = getBaseTime('start')
+    ttime['start']['valid'] = checkTimeValid('start')
+    ttime['stop']['dateTime'] = getBaseTime('stop')
+    ttime['stop']['valid'] = checkTimeValid('stop')
     
     install = formComplete()
     
@@ -57,25 +67,22 @@ preferences {
             section(){
                 displayNameOption()
             }
-        } else {
+        } 
+        if(app.label){
             if(!settings) settings = [:]
-
-            deviceCount = getDeviceCount(settings['controlDevice'])
-            plainStartAction = getPlainAction(settings['actionStart'])
-            plainStopAction = getPlainAction(settings['actionStop'])
             
+
+            deviceCount = getDeviceCount(settings['outputDevice'])
             section(){
                 displayNameOption()
                 displayAdvancedOption()
-                displayControlDeviceOption()
+                displayOutputDeviceOption()
             }
-            
             displayScheduleSection()
-            displayDaysAndDatesSection('schedule')
             section(){}
             displayActionOption()
             displayLevelsOption('brightness')
-            displayLevelsOption('temp')
+            displayLevelsOption('colorTemperature')
             displayColorOption()
             displayChangeModeOption()
             section(){}
@@ -98,47 +105,46 @@ preferences {
 /* smooth.                                            */
 /* ************************************************** */
 
-
 // Display functions
 def formComplete(){
-    if(!checkIfStopTimeEntered()) {
-        app.removeSetting('stop_hue')
-    	app.removeSetting('stop_sat')
-    	app.removeSetting('stop_temp')
-    	app.removeSetting('stop_brightness')
-    }
     if(!app.label) return false
-    if(!settings['controlDevice']) return false
-    if(!settings['actionStart']) return false
-    if(!settings['actionStop'] && settings['timeTypeStop'] != 'none') return false
-    if(!validateTimes('start')) return false
-    if(!validateTimes('stop')) return false
-    if(!validateLevels('start')) return false
-    if(!validateLevels('stop')) return false
-    //if(!validateColor) return false		// Can't do this due to validateColor using parent; move to common functions?
-    if(settings['start_hue'] && settings['stop_hue'] && settings['start_hue'] != settings['stop_hue'] && !settings['hueDirection']) return false
-    if(compareDeviceLists(personHome, personNotHome)) return false
+    if(!settings['startAction']) return false
+    if(!settings['stopAction'] && settings['stopTimeType'] != 'none') return false
+    if(!ttime['start']['valid']) return false
+    if(!ttime['stop']['valid']) return false
+    if(getParent() && !parent.validateLevels(settings['startBrightnessLevel'], 'brightness')) return false
+    if(getParent() && !parent.validateLevels(settings['stopBrightnessLevel'], 'brightness')) return false
+    if(getParent() && !parent.validateLevels(settings['startColorTemperatureLevel'], 'colorTemperature')) return false
+    if(getParent() && !parent.validateLevels(settings['stopColorTemperatureLevel'], 'colorTemperature')) return false
+    if(getParent() && !parent.validateLevels(settings['startSaturationLevel'], 'saturation')) return false
+    if(getParent() && !parent.validateLevels(settings['stopSaturationLevel'], 'saturation')) return false
+    if(getParent() && !parent.validateLevels(settings['startHueLevel'], 'hue')) return false
+    if(getParent() && !parent.validateLevels(settings['stopHueLevel'], 'hue')) return false
+    if(ttime['start']['dateTime'] && ttime['start']['dateTime'] == ttime['stop']['dateTime'] && stopAction && stopAction != 'none') return false
+    if(getParent() && !validateColor()) return false
+    if(compareDeviceLists(settings['ifPersonHome'], settings['ifPersonNotHome'])) return false
     return true
 }
 
-def validateLevels(type){
-    if(!parent.validateLevel(settings[type + '_brightness'])) return false
-    if(!parent.validateTemp(settings[type + '_temp'])) return false
-    if(!parent.validateHue(settings[type + '_hue'])) return false
-    if(!parent.validateSat(settings[type + '_sat'])) return false
+def validateLevels(startType){
+    if(!getParent()) return true
+    if(!parent.validateLevel(settings[startType + 'BrightnessLevel'])) return false
+    if(!parent.validateColorTemperature(settings[startType + 'ColorTemperatureLevel'])) return false
+    if(!parent.validateHue(settings[startType + 'HueLevel'])) return false
+    if(!parent.validateSaturation(settings[startType + 'SaturationLevel'])) return false
     return true
 }
 
 def validateColor(){
-    if(!settings['start_hue'] && settings['stop_hue']) return false
-    if(!settings['start_sat'] && settings['stop_sat']) return false
-    if(settings['start_hue'] && settings['start_hue'] == settings['stop_hue']) return false
-    if(settings['start_sat'] && settings['start_sat'] == settings['stop_sat']) return false
-    if(settings['start_hue'] && settings['stop_hue'] && !settings['hueDirection']) return false
-    if(!parent.validateHue(settings['start_hue'])) return false
-    if(!parent.validateHue(settings['stop_hue'])) return false
-    if(!parent.validateSat(settings['start_sat'])) return false
-    if(!parent.validateSat(settings['stop_sat'])) return false
+    if(!getParent()) return true
+    if(!settings['startHueLevel'] && settings['stopHueLevel']) return false
+    if(!settings['startSaturationLevel'] && settings['stopSaturationLevel']) return false
+    if(settings['startHueLevel'] && settings['stopHueLevel'] && !settings['hueDirection']) return false
+    if(!parent.validateHue(settings['startHueLevel'])) return false
+    if(!parent.validateHue(settings['stopHueLevel'])) return false
+    if(!parent.validateSaturation(settings['startSaturationLevel'])) return false
+    if(!parent.validateSaturation(settings['stopSaturationLevel'])) return false
+    if(settings['startHueLevel'] && settings['stopHueLevel'] && settings['startHueLevel'] != settings['stopHueLevel'] && !settings['hueDirection']) return false
     return true
 }
 
@@ -147,255 +153,238 @@ def getDeviceCount(device){
     return device.size()
 }
 
-def checkIfStopTimeEntered(){
-    if(settings['timeTypeStop'] == 'none') return false
-    if(!validateTimes('stop')) return false
-    if(!settings['timeTypeStop']) return false
-    return true
-}
-
-def displayScheduleSection(){
-    if(!settings['controlDevice']) return
-    
-    hidden = true
-    if(!settings['timeTypeStop']) hidden = false
-    if(!validateTimes('start')) hidden = false
-    if(!validateTimes('stop')) hidden = false
-    if(!settings['timeTypeStart']) hidden = false
-    if(parent.getDateProcessingErrors(app.id)) hidden = false
-    section(hideable: true, hidden: hidden, getTimeSectionTitle()){
-        displayTimeTypeOption('start')
-        displayTimeOption('start')
-        displaySunriseTypeOption('start')
-        displayTimeTypeOption('stop')
-        displayTimeOption('stop')
-        displaySunriseTypeOption('stop')
-
-// This was made using using getBaseStartStopTimes for time, rather than getBaseStartStopDateTime for date/time
-        if(validateTimes('start') && checkIfStopTimeEntered() && getBaseStartStopDateTime('start') > getBaseStartStopDateTime('stop')) displayInfo('Stop time is before start time, which is perfectly fine, but stop time will be assumed to be the next day (i.e. the duration of this schedule will be approximately ' + Math.round((getBaseStartStopDateTime('stop') + parent.CONSTDayInMilli() - getBaseStartStopDateTime('start')) / parent.CONSTHourInMilli()) + ' hours).')
-        if(validateTimes('start') && checkIfStopTimeEntered() && getBaseStartStopDateTime('start') > getBaseStartStopDateTime('stop') && settings['days']) displayInfo('Every schedule that starts will stop, even if the stop day falls on a day not permitted. For instance, if scheduled for only Mondays and the stop time falls on the next day, stop actions/levels will still be set.')
-    }
-}
-
+// BEGIN startAction/stopAction (On/Off/etc)
 def displayActionOption(){
-    if(!settings['controlDevice']) return
-    if(!settings['timeTypeStart']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
+    if(!settings['outputDevice']) return
+    if(!settings['startTimeType']) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
 
-// This was made using using getBaseStartStopTimes for time, rather than getBaseStartStopDateTime for date/time
-    if(settings['timeTypeStart'] && validateTimes('start') && validateTimes('stop') && getBaseStartStopDateTime('start') == getBaseStartStopDateTime('stop') && settings['actionStop'] && settings['actionStop'] != 'none') errorMessage = 'Having the same time for start and stop makes it a daily schedule means it never stops, it just starts over, so you can\'t have a stop action.'
+    def warningMessage = ''
+    if(settings['startTimeType'] && ttime['start']['dateTime'] == ttime['stop']['dateTime'] && settings['stopAction'] && settings['stopAction'] != 'none') warningMessage = 'Having the same time for start and stop makes it a daily schedule means it never stops, it just starts over, so you can\'t have a stop action.'
 
     hidden = true
-    if(!settings['actionStart']) hidden = false
-    if(!settings['actionStop']) hidden = false
-    if(settings['actionStart'] == 'none' && (settings['actionStop'] == 'none' || settings['timeTypeStop'] == 'none')) hidden = true
-    if(errorMessage) hidden = false
+    if(!settings['startAction']) hidden = false
+    if(ttime['stop']['valid'] && !settings['stopAction']) hidden = false
+    if(warningMessage) hidden = false
 
     section(hideable: true, hidden: hidden, getActionSectionTitle()){
-        displayError(errorMessage)
+        displayMessage('',warningMessage)
         displayActionField('start')
         displayActionField('stop')
     }
 }
-
 def getActionSectionTitle(){
-    if(!settings['actionStart'] && !settings['actionStop']) return '<b>Set action to perform on start</b>'
-   // if(settings['actionStart'] == 'none' && (settings['actionStop'] == 'none' || settings['timeTypeStop'] == 'none')) return 'Doing nothing'
+    def sectionTitle = ''
+    plainStartAction = getPlainAction(settings['startAction'])
+    plainStopAction = getPlainAction(settings['stopAction'])
+    if(!settings['startAction'] && !settings['stopAction']) return '<b>Set action to perform on start</b>'
+    if(settings['startAction'] == 'none' && ttime['stop']['dateTime']) return '<b>Doing nothing</b>'
     sectionTitle = ''
-    if(settings['actionStart']) sectionTitle = '<b>When starting: ' + plainStartAction.capitalize() + '</b>'
-    if(!settings['actionStop']) return sectionTitle
-    if(settings['actionStop'] && checkIfStopTimeEntered()) sectionTitle += '<br><b>When stopping: ' + plainStopAction.capitalize() + '</b>'
+    if(settings['startAction']) sectionTitle = '<b>When starting: ' + plainStartAction.capitalize() + '</b>'
+    if(!settings['stopAction']) return sectionTitle
+    if(settings['stopAction'] && ttime['stop']['dateTime']) sectionTitle += '<br><b>When stopping: ' + plainStopAction.capitalize() + '</b>'
     return sectionTitle
 }
-
 def displayActionField(startType){
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if(startType == 'stop' && !checkIfStopTimeEntered()) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
+    if(startType == 'stop' && !ttime['stop']['dateTime']) return
 
-    fieldName = 'action' + startType.capitalize()
+    fieldName = startType + 'Action'
     displayActionFieldComplete(startType, fieldName)
     displayActionFieldIncomplete(startType, fieldName)
  }
 def displayActionFieldComplete(startType, fieldName){
     if(!settings[fieldName]) return
     fieldTitle = 'On ' + startType
-    fieldOptions = ['none': 'Don\'t turn on or off (leave as is)','on': 'Turn On', 'off': 'Turn Off', 'toggle': 'Toggle']
-    displaySelectField(fieldName, fieldTitle, fieldOptions, false, required = true, '')
+    fieldOptions = getActionOptionsList()
+    displaySelectField(fieldName, fieldTitle, fieldOptions, false, required = true)
 
  }
 def displayActionFieldIncomplete(startType, fieldName){
     if(settings[fieldName]) return
     app.removeSetting(fieldName)
-    // if no action on start, default to none at stop (then call displayActionFieldComplete)
-   // if(startType == 'stop' && settings['actionStart'] == 'none' && !settings[fieldName]) app.updateSetting(fieldName, [type: 'string', value: 'none'])
     devicesText = 'device'
-    if(settings['controlDevice'].size() > 1) devicesText = 'devices'
+    if(settings['outputDevice'].size() > 1) devicesText = 'devices'
     fieldTitle = 'When starting, do what with the ' + devicesText + ' (click to select)?'
     if(startType == 'stop') fieldTitle = 'When stopping, do what with the ' + devicesText + ' (click to select)?'
-    fieldOptions = ['none': 'Don\'t turn on or off (leave as is)','on': 'Turn On', 'off': 'Turn Off', 'toggle': 'Toggle']
-    displaySelectField(fieldName, fieldTitle, fieldOptions, false, required = true, '')
+    fieldOptions = getActionOptionsList()
+    displaySelectField(fieldName, fieldTitle, fieldOptions, false, required = true)
  }
+ def getActionOptionsList(){
+    return ['none': 'Don\'t turn on or off (leave as is)','on': 'Turn On', 'off': 'Turn Off', 'toggle': 'Toggle']
+}
+// END start/stopAction (On/Off/etc)
 
+// BEGIN start/stopBrightnessLevel, start/stopColorTemperatureLevel
 def displayLevelsOption(levelType){
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if(!settings['actionStart']) return
-    if(!settings['actionStop']) return
-    if(settings['actionStart'] == 'off') return
+    if(levelType != 'brightness' && levelType != 'colorTemperature') return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
     
+    def startValue = settings['start' + levelType.capitalize() + 'Level']
+    def stopValue = settings['stop' + levelType.capitalize() + 'Level']
+
     hidden = true
-    if(settings['start_' + levelType] && (!settings['stop_' + levelType] && checkIfStopTimeEntered())) hidden = false
-    if(!settings['start_' + levelType] && (settings['stop_' + levelType] && checkIfStopTimeEntered())) hidden = false
-    if(settings['start_' + levelType] && settings['start_' + levelType] == settings['stop_' + levelType]) hidden = false
-    
+    if(startValue && (!stopValue && ttime['stop']['dateTime'])) hidden = false
+    if(!startValue && (stopValue && ttime['stop']['dateTime'])) hidden = false
+    if(startValue && startValue == stopValue) hidden = false
+
+
+    if(!parent.validateLevels(startValue, levelType, app.label)) hidden = false
+    if(!parent.validateLevels(stopValue, levelType, app.label)) hidden = false
+
     if(levelType == 'brightness') {
-        if(!parent.checkIsDimmableMulti(settings['controlDevice'])) return
-        if(!parent.validateLevel(settings['start_' + levelType])) hidden = false
-        if(!parent.validateLevel(settings['stop_' + levelType])) hidden = false
-        typeString = 'brightness'
-        typeUnit = '%'
-    }
-    if(levelType == 'temp') {
-        if(!parent.checkIsTempMulti(settings['controlDevice'])) return
-        if(!parent.validateTemp(settings['start_' + levelType])) hidden = false
-        if(!parent.validateTemp(settings['stop_' + levelType])) hidden = false
-        typeString = 'temperature color'
-        typeUnit = 'K'
-    }
-       
-    sectionTitle = ''
-    if(!settings['start_' + levelType] && !settings['stop_' + levelType]) sectionTitle = 'Click to set ' + typeString + ' (optional)'
-    if(settings['start_' + levelType] && (!settings['stop_' + levelType] || settings['start_' + levelType] == settings['stop_' + levelType])) sectionTitle = '<b>On start, set ' + typeString + ' to ' + settings['start_' + levelType] + typeUnit + '</b>'
-    if(settings['stop_' + levelType] && !settings['start_' + levelType]) sectionTitle += '<b>On stop, set ' + typeString + ' to ' + settings['stop_' + levelType] + typeUnit + '</b>'
-    if(settings['start_' + levelType] && settings['stop_' + levelType] && settings['start_' + levelType] != settings['stop_' + levelType]) sectionTitle = '<b>Start to end: Change ' + typeString + ' from ' + settings['start_' + levelType] + typeUnit + ' to ' + settings['stop_' + levelType] + typeUnit + '</b>'
- 
-    section(hideable: true, hidden: hidden, sectionTitle){
-
-        if(settings['start_' + levelType] && settings['start_' + levelType] == settings['stop_' + levelType]) displayWarning('Starting and ending ' + typeString + ' are both set to ' + settings['start_' + levelType] + '. This won\'t hurt anything, but the Stop ' + settings['start_' + levelType] + ' setting won\'t actually <i>do</i> anything.')
-        
-        displayLevelsField(levelType,'start')
-        displayLevelsField(levelType,'stop')
-        displayInfo(getLevelsMessage(levelType))
-    }
-}
-
-def displayLevelsField(levelType, startType){
-    if(!validateTimes(startType)) return
-    if(startType == 'stop' && !checkIfStopTimeEntered()) return
-    if(startType == 'stop' && !settings['start_' + levelType]) return
-    if(!settings['actionStart']) return
-    if(!settings['actionStop']) return
-    
-    if(startType == 'start' && settings['actionStart'] == 'off'){
-        paragraph('', width:6)
-        return
-    }
-    typeString = 'brightness'
-    if(levelType == 'temp') typeString = 'temperature color'
-    if(levelType == 'hue') typeString = 'hue'
-    if(levelType == 'sat') typeString = 'saturation'
-    
-    fieldName = startType + '_' + levelType
-    unitString = ''
-    if(levelType == 'hue') unitString = ' (in 360 degrees)'
-    fieldTitle = 'Set ' + typeString + ' at start' + unitString + ':'
-    if(startType == 'stop') fieldTitle = 'Transition to ' + typeString + ' at stop:'
-    fieldWidth = 12
-    if(settings['start_' + levelType]) fieldWidth = 6
-    if(!checkIfStopTimeEntered()) fieldWidth = 12
-    if(levelType == 'hue' && settings['start_hue'] && settings['stop_hue']) fieldWidth = 4
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    input fieldName, 'number', title: fieldTitle, width: fieldWidth, submitOnChange:true
-}
-
-def getLevelsMessage(levelType){
-    if(levelType == 'brightness') {
+        if(!parent.checkIsDimmableMulti(settings['outputDevice'])) return
         typeString = 'brightness'
         typeUnit = '%'
         typeRange = '1 to 100' + typeUnit
     }
-    if(levelType == 'temp') {
+    if(levelType == 'colorTemperature') {
+        if(!parent.checkIsColorTemperatureMulti(settings['outputDevice'])) return
         typeString = 'color temperature'
         typeUnit = 'K'
-        typeRange = '1800 to 6500' + typeUnit
+        typeRange = parent.CONSTMinimumColorTemperature() + ' to ' + parent.CONSTMaximumColorTemperature() + typeUnit
     }
-    if(levelType == 'brightness'){
-        if(!parent.validateLevel(settings['start_' + levelType])) displayError('Start ' + typeString + ' must be from ' + typeRange + '. Correct start ' + typeString + '.')
-        if(!parent.validateLevel(settings['stop_' + levelType])) displayError('Stop ' + typeString + ' must be from ' + typeRange + '. Correct stop ' + typeString + '.')
-        //Both entered
-        message = typeString.capitalize() + ' is percentage from ' + typeRange + '. It will transition from ' + settings['start_' + levelType] + typeUnit + ' to ' + settings['stop_' + levelType] + typeUnit + ' ' + typeString + ' over the duration of the schedule.'
-        //Neither entered
-        if(!settings['start_' + levelType] && (!settings['stop_' + levelType] && checkIfStopTimeEntered())) message = 'Enter the percentage of ' + typeString + ' from ' + typeRange + ' where 0' + typeUnit + ' is off, and 100' + typeUnit + ' is maximum.'
-        //One entered
-        if(!settings['start_' + levelType] && settings['stop_' + levelType]) message = typeString.capitalize() + ' is percentage from ' + typeRange + '. If entering both starting and stopping ' + typeString + ', it will transition from start level to ' + settings['stop_' + levelType] + typeUnit + ' over the duration of the schedule.'
-        if(settings['start_' + levelType] && (!settings['stop_' + levelType] && checkIfStopTimeEntered())) message = typeString.capitalize() + ' is percentage from ' + typeRange + '. If entering both starting and stopping ' + typeString + ', it will transition from ' + settings['start_' + levelType] + typeUnit + ' to stop level over the duration of the schedule.'
+
+    def errorMessage = ''
+    def warningMessage = ''
+    if(!parent.validateLevels(startValue, levelType)) errorMessage = 'Start ' + typeString + ' must be from ' + typeRange + '. Correct start ' + typeString + '.'
+    if(errorMessage) errorMessage += '<br>'
+    if(!parent.validateLevels(stopValue, levelType)) errorMessage += 'Stop ' + typeString + ' must be from ' + typeRange + '. Correct stop ' + typeString + '.'
+    if(startValue && startValue == stopValue) warningMessage = 'Starting and ending ' + typeString + ' are both set to ' + startValue + '. This won\'t hurt anything, but the Stop ' + typeString + ' setting won\'t actually <i>do</i> anything.'
+    if(errorMessage || warningMessage) hidden = false
+
+    sectionTitle = getActionSectionTitle(levelType, typeString, typeUnit)
+
+    if(levelType == 'brightness') infoMessage = getBrightnessLevelInfoMessage(levelType)
+    if(levelType == 'colorTemperature') infoMessage = getColorTemperatureLevelInfoMessage(levelType)
+    section(hideable: true, hidden: hidden, sectionTitle){
+        displayMessage('',warningMessage, errorMessage)
+        displayLevelsField(levelType,'start')
+        displayLevelsField(levelType,'stop')
+        displayMessage(infoMessage)
     }
-    if(levelType == 'temp'){
-        if(!parent.validateTemp(settings['start_' + levelType])) displayError('Start ' + typeString + ' must be from ' + typeRange + '. Correct start ' + typeString + '.')
-        if(!parent.validateTemp(settings['stop_' + levelType])) displayError('Stop ' + typeString + ' must be from ' + typeRange + '. Correct stop ' + typeString + '.')
-        //Both entered
-        message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue. It will transition from ' + settings['start_' + levelType] + typeUnit + ' to ' + settings['stop_' + levelType] + typeUnit + ' ' + typeString + ' over the duration of the schedule.'
-        //Neither entered
-        if(!settings['start_' + levelType] && (!settings['stop_' + levelType] && checkIfStopTimeEntered())) message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue; 3000' + typeUnit + ' is warm white, 4000' + typeUnit + ' is cool white, and 5000' + typeUnit + ' is daylight.'
-        //One entered
-        if(!settings['start_' + levelType] && settings['stop_' + levelType]) message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue. If entering both starting and stopping ' + typeString + ', it will transition from start level to ' + settings['stop_' + levelType] + typeUnit + ' over the duration of the schedule.'
-        if(settings['start_' + levelType] && (!settings['stop_' + levelType] && checkIfStopTimeEntered())) message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue. If entering both starting and stopping ' + typeString + ', it will transition from ' + settings['start_' + levelType] + typeUnit + ' to stop level over the duration of the schedule.'
-    }
+}
+def getActionSectionTitle(levelType, typeString, typeUnit){
+    def startValue = settings['start' + levelType.capitalize() + 'Level']
+    def stopValue = settings['stop' + levelType.capitalize() + 'Level']
+    def sectionTitle = ''
+    if(!startValue && !stopValue) sectionTitle = 'Click to set ' + typeString + ' (optional)'
+    if(startValue && (!stopValue || startValue == stopValue)) sectionTitle = '<b>On start, set ' + typeString + ' to ' + startValue + typeUnit + '</b>'
+    if(stopValue && !startValue) sectionTitle += '<b>On stop, set ' + typeString + ' to ' + stopValue + typeUnit + '</b>'
+    if(startValue && stopValue && startValue != stopValue) sectionTitle = '<b>Start to end: Change ' + typeString + ' from ' + startValue + typeUnit + ' to ' + stopValue + typeUnit + '</b>'
+    return sectionTitle
+}
+def getBrightnessLevelInfoMessage(levelType){
+    def startValue = settings['start' + levelType.capitalize() + 'Level']
+    def stopValue = settings['stop' + levelType.capitalize() + 'Level']
+    typeString = 'brightness'
+    typeUnit = '%'
+    typeRange = '1 to 100' + typeUnit
+    //Both entered
+    message = typeString.capitalize() + ' is percentage from ' + typeRange + '. It will transition from ' + startValue + typeUnit + ' to ' + stopValue + typeUnit + ' ' + typeString + ' over the duration of the schedule.'
+    //Neither entered
+    if(!startValue && (!stopValue && ttime['stop']['dateTime'])) message = 'Enter the percentage of ' + typeString + ' from ' + typeRange + ' where 0' + typeUnit + ' is off, and 100' + typeUnit + ' is maximum.'
+    //One entered
+    if(!startValue && stopValue) message = typeString.capitalize() + ' is percentage from ' + typeRange + '. If entering both starting and stopping ' + typeString + ', it will transition from start level to ' + stopValue + typeUnit + ' over the duration of the schedule.'
+    if(startValue && (!stopValue && ttime['stop']['dateTime'])) message = typeString.capitalize() + ' is percentage from ' + typeRange + '. If entering both starting and stopping ' + typeString + ', it will transition from ' + startValue + typeUnit + ' to stop ' + typeString + ' over the duration of the schedule.'
     return message
 }
+def getColorTemperatureLevelInfoMessage(levelType){
+    def startValue = settings['start' + levelType.capitalize() + 'Level']
+    def stopValue = settings['stop' + levelType.capitalize() + 'Level']
+    typeString = 'color temperature'
+    typeUnit = 'K'
+    typeRange = parent.CONSTMinimumColorTemperature() + ' to ' + parent.CONSTMaximumColorTemperature() + typeUnit
+    //Both entered
+    message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue. It will transition from ' + startValue + typeUnit + ' to ' + stopValue + typeUnit + ' ' + typeString + ' over the duration of the schedule.'
+    //Neither entered
+    if(!startValue && (!stopValue && ttime['stop']['dateTime'])) message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue; 3000' + typeUnit + ' is warm white, 4000' + typeUnit + ' is cool white, and 5000' + typeUnit + ' is daylight.'
+    //One entered
+    if(!startValue && stopValue) message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue. If entering both starting and stopping ' + typeString + ', it will transition from start level to ' + stopValue + typeUnit + ' over the duration of the schedule.'
+    if(startValue && (!stopValue && ttime['stop']['dateTime'])) message = typeString.capitalize() + ' is from ' + typeRange + ' where lower is more yellow and higher is more blue. If entering both starting and stopping ' + typeString + ', it will transition from ' + startValue + typeUnit + ' to stop ' + typeString + ' over the duration of the schedule.'
+    return message
+}
+// END start/stopBrightnessLevel, start/stopColorTemperatureLevel
 
-def displayColorOption(){
-    if(!parent.checkIsColorMulti(settings['controlDevice'])) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if(!settings['actionStart']) return
-    if(!settings['actionStop']) return
-    if(settings['actionStart'] == 'off') return
+// Used for brightness, color temp, hue and sat
+def displayLevelsField(levelType, startType){
+    if(!['brightness','colorTemperature','hue','saturation'].contains(levelType)) return
+    if(!ttime[startType]['valid']) return
+    if(startType == 'stop' && !settings['start' + levelType.capitalize() + 'Level']) return
+    if(settings[startType + 'Action'] == 'off') return
+    
+    if(startType == 'start' && settings['startAction'] == 'off'){
+        paragraph('', width:6)
+        return
+    }
+    typeString = 'brightness'
+    if(levelType == 'colorTemperature') typeString = 'color temperature'
+    if(levelType == 'hue') typeString = 'hue'
+    if(levelType == 'saturation') typeString = 'saturation'
+
+    fieldName = startType + levelType.capitalize() + 'Level'
+    unitString = ''
+    if(levelType == 'hue') unitString = ' (in 360 degrees)'
+    fieldTitle = 'Set ' + typeString + ' at start' + unitString + ':'
+    if(startType == 'stop') fieldTitle = 'Transition to ' + typeString + ' until stop:'
+    fieldWidth = 12
+    if(settings['start' + levelType.capitalize() + 'Level']) fieldWidth = 6
+    if(!ttime['stop']['dateTime']) fieldWidth = 12
+    if(levelType == 'hue' && settings['startHueLevel'] && settings['stopHueLevel']) fieldWidth = 4
+    fieldTitle = addFieldName(fieldTitle, fieldName)
+    input fieldName, 'number', title: fieldTitle, width: fieldWidth, submitOnChange:true
+}
+
+def displayColorOption(startType){
+    if(!getParent() || !parent.checkIsColorMulti(settings['outputDevice'])) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
+    if(settings['startAction'] == 'off' && settings['stopAction'] == 'off') return
 
     typeUnit = '°'
 
     hidden = true
     if(!validateColor()) hidden = false
-    if(settings['start_hue'] && (!settings['stop_hue'] && checkIfStopTimeEntered())) hidden = false
-    if(settings['start_sat'] && (!settings['stop_sat'] && checkIfStopTimeEntered())) hidden = false
-    if(!validateColor()) hidden = false
+    if(settings['startHueLevel'] && (!settings['stopHueLevel'] && ttime['stop']['dateTime'])) hidden = false
+    if(settings['startSaturationLevel'] && (!settings['stopSaturationLevel'] && ttime['stop']['dateTime'])) hidden = false
 
     section(hideable: true, hidden: hidden, getColorTitle()){
-        if(!parent.validateHue(settings['start_hue'])) displayError('Start hue must be from 1 to 360. Correct start hue.')
-        if(!parent.validateSat(settings['start_sat'])) displayError('Start saturation must be from 1 to 100. Correct start saturation.')
-        if(!parent.validateHue(settings['stop_hue'])) displayError('Stop hue must be from 1 to 360. Correct stop hue.')
-        if(!parent.validateSat(settings['stop_sat'])) displayError('Stop saturation must be from 1 to 100. Correct stop saturation.')
+        if(!parent.validateHue(settings['startHueLevel'])) displayError('Start hue must be from 1 to 360. Correct start hue.')
+        if(!parent.validateSaturation(settings['startSaturationLevel'])) displayError('Start saturation must be from 1 to 100. Correct start saturation.')
+        if(!parent.validateHue(settings['stopHueLevel'])) displayError('Stop hue must be from 1 to 360. Correct stop hue.')
+        if(!parent.validateSaturation(settings['stopSaturationLevel'])) displayError('Stop saturation must be from 1 to 100. Correct stop saturation.')
         
-        if(settings['start_hue'] && settings['start_hue'] == settings['stop_hue']) displayWarning('Starting and ending hue are both set to ' + settings['start_hue'] + '. This won\'t hurt anything, but the Stop hue setting won\'t actually <i>do</i> anything.')
-        if(settings['start_sat'] && settings['start_sat'] == settings['stop_sat']) displayWarning('Starting and ending saturation are both set to ' + settings['start_sat'] + '. This won\'t hurt anything, but the Stop saturation setting won\'t actually <i>do</i> anything.')
+        if(settings['startHueLevel'] && settings['startHueLevel'] == settings['stopHueLevel']) displayWarning('Starting and ending hue are both set to ' + settings['startHueLevel'] + '. This won\'t hurt anything, but the Stop hue setting won\'t actually <i>do</i> anything.')
+        if(settings['startSaturationLevel'] && settings['startSaturationLevel'] == settings['stopSaturationLevel']) displayWarning('Starting and ending saturation are both set to ' + settings['startSaturationLevel'] + '. This won\'t hurt anything, but the Stop saturation setting won\'t actually <i>do</i> anything.')
 
         displayLevelsField('hue', 'start')
         displayLevelsField('hue', 'stop')
         displayHueDirection()
         
-        if(settings['start_hue'] && settings['stop_hue']){
+        if(settings['startHueLevel'] && settings['stopHueLevel']){
             if(settings['hueDirection']) message = 'Red = 1 hue (and 360). Orange = 29; yellow = 58; green = 94; turquiose = 180; blue = 240; purple = 270 (may vary by device). Optional.'
             if(!settings['hueDirection']) message = 'Red = 1 hue (and 360). Orange = 29; yellow = 58; green = 94; turquiose = 180; blue = 240; purple = 270 (may vary by device). It will transition from starting to ending hue for the duration of the schedule. For "order", if for instance, a start value of 1 and stop value of 26 is entered, allows for chosing whether it would change from red to yellow then blue, or from red to purple, blue, then green. Optional.'
         }
-        if(!settings['start_hue'] || !settings['stop_hue']){
+        if(!settings['startHueLevel'] || !settings['stopHueLevel']){
             message = 'Hue is degrees from 1 to 360 around a color wheel, where red is 1 (and 360). Orange = 29; yellow = 58; green = 94; turquiose = 180; blue = 240; purple = 270 (may vary by device).'
-            if(validateTimes('stop') && checkIfStopTimeEntered()) message += ' If entering both starting and ending hue, it will transition from starting to ending hue for the duration of the schedule.'
+            if(ttime['stop']['dateTime']) message += ' If entering both starting and ending hue, it will transition from starting to ending hue for the duration of the schedule.'
             message += ' Optional.'
         }
-        if(parent.validateHue(settings['start_hue']) && parent.validateSat(settings['start_sat']) && parent.validateHue(settings['stop_hue']) && parent.validateSat(settings['stop_sat'])){
+        if(parent.validateHue(settings['startHueLevel']) && parent.validateSaturation(settings['startSaturationLevel']) && parent.validateHue(settings['stopHueLevel']) && parent.validateSaturation(settings['stopSaturationLevel'])){
             displayInfo(message)
         } else {
             displayError(message)
         }
-        displayLevelsField('sat', 'start')
-        displayLevelsField('sat', 'stop')
+        displayLevelsField('saturation', 'start')
+        displayLevelsField('saturation', 'stop')
 
-        if(settings['start_sat'] && settings['stop_sat']) message = 'Saturation is the percentage amount of color tint displayed, from 1 to 100, where 1 is hardly any color tint and 100 is full color. If entering both starting and ending saturation, it will transition from starting to ending saturation for the duration of the schedule.'
-        if(!settings['start_sat'] || !settings['stop_sat']){
+        if(settings['startSaturationLevel'] && settings['stopSaturationLevel']) message = 'Saturation is the percentage amount of color tint displayed, from 1 to 100, where 1 is hardly any color tint and 100 is full color. If entering both starting and ending saturation, it will transition from starting to ending saturation for the duration of the schedule.'
+        if(!settings['startSaturationLevel'] || !settings['stopSaturationLevel']){
             message = 'Saturation is the percentage amount of color tint displayed, from 1 to 100, where 1 is hardly any color tint and 100 is full color.'
-            if(validateTimes('stop') && checkIfStopTimeEntered()) message += ' If entering both starting and ending saturation, it will transition from starting to ending saturation for the duration of the schedule.'
+            if(ttime['stop']['dateTime']) message += ' If entering both starting and ending saturation, it will transition from starting to ending saturation for the duration of the schedule.'
             message += ' Optional.'
         }
         displayInfo(message)
@@ -403,21 +392,21 @@ def displayColorOption(){
 }
 
 def displayHueDirection(){
-    if(!settings['start_hue']) return
-    if(!settings['stop_hue']) return
-    if(!checkIfStopTimeEntered()) app.removeSetting('hueDirection')
+    if(!settings['startHueLevel']) return
+    if(!settings['stopHueLevel']) return
+    if(!ttime['stop']['dateTime']) app.removeSetting('hueDirection')
     
-    if(settings['start_hue'] == settings['stop_hue']){
+    if(settings['startHueLevel'] == settings['stopHueLevel']){
         displayWarning('Start and stop Hue are the same value. Stop Hue will not have any affect.')
         return
     }
 
     // Should use actual start and stop values for tooltips
-    if(settings['start_hue'] < settings['stop_hue']){
+    if(settings['startHueLevel'] < settings['stopHueLevel']){
         forwardSequence = '90, 91, 92  ... 270, 271, 272'
         reverseSequence = '90, 89, 88 ... 2, 1, 360, 359 ... 270, 269, 268'
     }
-    if(settings['start_hue'] > settings['stop_hue']){
+    if(settings['startHueLevel'] > settings['stopHueLevel']){
         forwardSequence = '270, 271, 272 ... 359, 360, 1, 2 ... 90, 91, 92'
         reverseSequence = '270, 269, 268 ... 92, 91, 90'
     }
@@ -431,41 +420,38 @@ def displayHueDirection(){
 }
 
 def getColorTitle(){
-    if(!settings['start_hue'] && !settings['stop_hue'] && !settings['start_sat'] && !settings['stop_sat'])  return 'Click to set color (hue and/or saturation) (optional)'
+    if(!settings['startHueLevel'] && !settings['stopHueLevel'] && !settings['startSaturationLevel'] && !settings['stopSaturationLevel'])  return 'Click to set color (hue and/or saturation) (optional)'
     typeUnit = '°'
     sectionTitle = ''
     
-    if(settings['start_hue'] && !settings['stop_hue']) sectionTitle = '<b>On start, set hue to ' + settings['start_hue'] + typeUnit + '</b>'
-    if(settings['stop_hue'] && !settings['start_hue']) sectionTitle = '<b>On stop, set hue to ' + settings['stop_hue'] + typeUnit + '</b>'
-    if(settings['start_hue'] && settings['stop_hue']) sectionTitle = '<b>Start to end: Change hue from ' + settings['start_hue'] + typeUnit + ' to ' + settings['stop_hue'] + typeUnit + '</b>'
+    if(settings['startHueLevel'] && !settings['stopHueLevel']) sectionTitle = '<b>On start, set hue to ' + settings['startHueLevel'] + typeUnit + '</b>'
+    if(settings['stopHueLevel'] && !settings['startHueLevel']) sectionTitle = '<b>On stop, set hue to ' + settings['stopHueLevel'] + typeUnit + '</b>'
+    if(settings['startHueLevel'] && settings['stopHueLevel']) sectionTitle = '<b>Start to end: Change hue from ' + settings['startHueLevel'] + typeUnit + ' to ' + settings['stopHueLevel'] + typeUnit + '</b>'
     if(settings['hueDirection'] == 'reverse') sectionTitle += '<b> (in reverse order)</b>'
     
-    if(!settings['start_sat'] && !settings['stop_sat']) return sectionTitle + moreOptions
+    if(!settings['startSaturationLevel'] && !settings['stopSaturationLevel']) return sectionTitle + moreOptions
     
-    if(settings['start_hue'] || settings['stop_hue']) sectionTitle += '<br>'
-    if(settings['start_sat'] && !settings['stop_sat']) sectionTitle += '<b>On start, set saturation to ' + settings['start_sat'] + '%</b>'
-    if(settings['stop_sat'] && !settings['start_sat']) sectionTitle += '<b>On stop, set saturation to ' + settings['stop_sat'] + '%</b>'
-    if(settings['start_sat'] && settings['stop_sat']) sectionTitle += '<b>Start to end: Change saturation from ' + settings['start_sat'] + '% to ' + settings['stop_sat'] + '%</b>'
+    if(settings['startHueLevel'] || settings['stopHueLevel']) sectionTitle += '<br>'
+    if(settings['startSaturationLevel'] && !settings['stopSaturationLevel']) sectionTitle += '<b>On start, set saturation to ' + settings['startSaturationLevel'] + '%</b>'
+    if(settings['stopSaturationLevel'] && !settings['startSaturationLevel']) sectionTitle += '<b>On stop, set saturation to ' + settings['stopSaturationLevel'] + '%</b>'
+    if(settings['startSaturationLevel'] && settings['stopSaturationLevel']) sectionTitle += '<b>Start to end: Change saturation from ' + settings['startSaturationLevel'] + '% to ' + settings['stopSaturationLevel'] + '%</b>'
 
-    if(!settings['start_sat'] || !settings['stop_sat']) return sectionTitle + moreOptions
+    if(!settings['startSaturationLevel'] || !settings['stopSaturationLevel']) return sectionTitle + moreOptions
     if(!validateColor()) return sectionTitle + moreOptions
     return sectionTitle
 }
 
 def displayChangeModeOption(){
-    if(!settings['controlDevice']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if(!settings['actionStart']) return
-    if(!settings['actionStop']) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
     if(!settings['advancedSetup']) return
 
     hidden = true
-    if(settings['startMode'] && (!settings['stopMode'] && checkIfStopTimeEntered())) hidden = false
+    if(settings['startMode'] && (!settings['stopMode'] && ttime['stop']['dateTime'])) hidden = false
     if(!settings['startMode'] && settings['stopMode']) hidden = false
 
     width = 12
-    if(checkIfStopTimeEntered()) width = 6
+    if(ttime['stop']['dateTime']) width = 6
     
     sectionTitle = ''
     if(!settings['startMode'] && !settings['stopMode']) sectionTitle = 'Click to set Mode change (optional)'
@@ -480,13 +466,13 @@ def displayChangeModeOption(){
 }
 
 def displayModeField(startType){
-    if(startType == 'stop' && !checkIfStopTimeEntered()) return
+    if(startType == 'stop' && !ttime['stop']['dateTime']) return
     fieldName = startType + 'Mode'
     fieldTitle = 'Set Hubitat\'s "Mode" on ' + startType + '?'
     if(settings['startMode']) fieldTitle = 'Set Hubitat\'s "Mode" on ' + startType + ':'
     fieldTitle = addFieldName(fieldTitle, fieldName)
-    fieldWidth = 6
-    if(!checkIfStopTimeEntered()) fieldWidth = 12
+    fieldWidth = 12
+    if(ttime['stop']['dateTime']) fieldWidth = 6
     input fieldName, 'mode', title: fieldTitle, width: fieldWidth, submitOnChange:true
 }
 
@@ -528,127 +514,133 @@ def getPlainAction(action){
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                          End display functions.                          */
+/*                               Begin logic.                               */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                          End display functions.                          */
+/*                              Begin logic.                                */
 /*                                                                          */
 /* ************************************************************************ */
+
+// Schedules are:
+//      runDailyStartSchedule
+//      runDailyStopSchedule
+//      runIncrementalSchedule
+//      processDates (annual)
 
 def installed() {
-    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), app.getName()))
-    initialize()
+    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), 'Time'))
+    updated()
 }
 
+// In updated, if schedule should be active, runDailyStartSchedule (and let it reset everything)
+// In updated, if not schedule active, reset vars, clear schedules (including dates) and run setStartSchedule + setStopSchedule
+// setTime does not need to be reset
 def updated() {
-    initialize()
+    putLog(542,'info','^ Updated ^')
+    thisAppType = 'schedule'
+    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), 'Time'))
+
+    subscribeDevices()
+
+    unschedule('runDailyStartSchedule')
+    unschedule('runDailyStopSchedule')
+    unschedule('runIncrementalSchedule')
+    unschedule('processDates')      // In case dates were removed tho there'd be no harm in leaving it
+    
+    parent.clearTableByAppId('schedule', app.id, app.label)    // Don't use clearScheduleDevicesFromTable, becuase the selected devices may have changed
+
+    setEnvironmentActive()
+    processDates()
+    setScheduleTime()       // Need this before using ttime
+
+    if(ttime['start']['time'] != null && ttime['stop']['time'] != null && parent.checkNowBetweenTimes(ttime['start']['time'], ttime['stop']['time'], app.label)) {
+        putLog(560, 'debug', 'Schedule is current; running schedule start.')
+        runDailyStartSchedule()
+        return
+    } else {
+    	setStartSchedule()
+    }
+    setStopSchedule()
+
+    putLog(568,'info','¬ Updated ¬')
 }
 
 def uninstalled(){
     unschedule()
-    clearSchedule(uninstall = true)
+    parent.clearTableByAppId('schedule', app.id, app.label)
 }
+// If atomicState.start is in the past, then run runDailyStartSchedule (and let it reset everything)
+// If atomicState.start is not in the past, and schedule is active, just resume incremental
+// If atomicState.start is not in the past, and schedule is not active, reset vars, and run setStartSchedule + setStopSchedule (just to clean slate it)
+// Do not need to rest ttime[][time] except with updated
 def initialize() {
-    putLog(555,'info','^ Initialize ^')
+    putLog(580,'info','^ Initialize ^')
+    thisAppType = 'schedule'
 
+    // Performed start, and schedule is still active
+    if(atomicState.continuous) {
+        // run incremental
+        runIncrementalSchedule()
+        return
+    }
 
-    subscribeDevices()
+    // We missed the start but not the end but not continuous; trigger the start and hope for the best
+    if(atomicState.startDateTime && atomicState.stopDateTime && atomicState.startDateTime < now() && atomicState.stopDateTime > now()){     
+        runDailyStartSchedule()
+        return
+    }
 
-    resume()
-    setScheduleProcessDates()
+    // Other options: no stop time, or we missed the entire schedule run
+    setScheduleTime()
+    setStartSchedule()
+    setStopSchedule()
     
-    putLog(563,'info','¬ Initialize ¬')
-}
-def resume() {
-    runStartSchedule = false
-    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), app.getName()))
-
-    unschedule()
-    clearSchedule()    // Clear schedule from master table, to avoid stale settings
-
-    subscribeDevices()
-
-    if(getBaseStartStopDateTime('start') && getBaseStartStopDateTime('stop')){
-        setScheduleTime()
-        if(getBaseStartStopDateTime('start') < now() && getBaseStartStopDateTime('stop') > now()) runStartSchedule = true
-        if(getBaseStartStopDateTime('start') < now() && getBaseStartStopDateTime('stop') < getBaseStartStopDateTime('start')) runStartSchedule = true
-        if(getBaseStartStopDateTime('start') > now() && getBaseStartStopDateTime('stop') > now() && getBaseStartStopDateTime('start') > getBaseStartStopDateTime('stop')) runStartSchedule = true
-    }
-    if(!runStartSchedule) {
-        setStartSchedule()
-        parent.setDeviceMulti(settings['controlDevice'], 'time', app.id)    // If schedule was running, reset device
-        setLastActionTime()
-    }
-    if(!runStartSchedule) return
-
-    putLog(587, 'info', '^ runResumeSchedule ^')
-
-    setStartSchedule()        // Reschedule
-    setStopSchedule()    // Need to do this for first time it runs (could be in initialize instead)
-
-    if(settings['timeTypeStop'] && settings['timeTypeStop'] != 'none') setScheduleTime()
-    if(checkIfIncremental()) parent.scheduleChildEvent(atomicState.baseFrequency, '', 'runIncrementalSchedule', '', app.id)
-    
-    if(!getEnvironmentActive()) return
-
-    if(atomicState.stopTime) atomicState.activeAtStart = true
-
-    brightnessMap = getLevelMap('brightness', 'start')
-    tempMap = getLevelMap('temp', 'start')
-    hueMap = getLevelMap('hue', 'start')
-    satMap = getLevelMap('sat', 'start')
-    if(hueMap || satMap) tempMap = ''
-    scheduleMap = parent.combineMaps(brightnessMap, tempMap, hueMap, satMap, '', app.id)
-    settings['controlDevice'].each{singleDevice->
-        clearNonScheduleFromTable(singleDevice.id, scheduleMap) // clear out any "manual overrides"
-        parent.mergeMapToTable(singleDevice.id, 'schedule', scheduleMap, app.id)
-        putLog(608, 'debug', '[' + singleDevice + '] schedule resume ' + scheduleMap)
-    }
-    parent.setDeviceMulti(settings['controlDevice'], 'time', app.id)
-    setLastActionTime()
-
-    if(!atomicState.stopTime) {
-        atomicState.remove('startTime')
-        clearScheduleDevicesFromTable()
-    }
-    putLog(617, 'info', '¬ runResumeSchedule ¬')
+    putLog(601,'info','¬ Initialize ¬')
 }
 def handleStateChange(event){
-    parent.updateTableCapturedState(event.device, event.value, 'time', app.id)
+    if(checkOwnEvent(event, 'state', event.value)) return
+    parent.updateTableCapturedState(event.device, event.value, 'time', app.id, app.label)
 }
 
-// this does level, temp, hue, and sat
 def handleBrightnessChange(event){
-    if(!handleChangeCheckTime()) return
-    newLevel = parent.getCurrentLevelFromDevice(event.device, 'brightness', app.id)
-    parent.updateTableCapturedLevel(event.device.id, 'brightness', newLevel, app.id)
+    // Fans report both "level" and "speed"; only "speed" is used for them
+    if(event.name == 'level' && parent.checkIsFan(event.device, app.label)) return
+    def newLevel = event.value
+    if(event.name == 'level') newLevel = newLevel.toBigDecimal().intValue()
+    captureLevel(event, 'brightness', newLevel)
+
 }
 
-def handleTempChange(event){
-    if(!handleChangeCheckTime()) return
-    newLevel = parent.getCurrentLevelFromDevice(event.device, 'temp', app.id)
-    parent.updateTableCapturedLevel(event.device.id, 'temp', newLevel, app.id)
+def handleColorTemperatureChange(event){
+   if(event.device.currentValue('colorMode') == 'RGB') return
+    captureLevel(event, 'colorTemperature', event.value.toBigDecimal().intValue())
 }
 
 def handleHueChange(event){
-    if(!handleChangeCheckTime()) return
-    newLevel = parent.getCurrentLevelFromDevice(event.device, 'hue', app.id)
-    parent.updateTableCapturedLevel(event.device.id, 'hue', newLevel, app.id)
+    if(event.device.currentValue('colorMode') != 'RGB') return
+    def newLevel = event.value.toBigDecimal().intValue()
+    if(newLevel == 0) newLevel = 1
+    captureLevel(event, 'hue', parent.convertHueValueFromDefault(newLevel, app.label))
 }
 
 def handleSatChange(event){
-    if(!handleChangeCheckTime()) return
-    newLevel = parent.getCurrentLevelFromDevice(event.device, 'sat', app.id)
-    parent.updateTableCapturedLevel(event.device.id, 'sat', newLevel, app.id)
+    if(event.device.currentValue('colorMode') != 'RGB') return
+    def newLevel = event.value.toBigDecimal().intValue()
+    if(newLevel == 0) newLevel = 1
+    captureLevel(event, 'saturation', newLevel)
 }
 
-def handleChangeCheckTime(){
-    if(!atomicState.'lastActionTime') return true
-    if((now() - atomicState.'lastActionTime') < 1000) return    // Ignore changes for X milliseconds (some devices "ramp up")
-    return true
+def captureLevel(event, levelType, newLevel){
+    if(checkOwnEvent(event, levelType, newLevel)) return
+    parent.updateTableCapturedLevel(event.device, levelType, newLevel, app.label)
+}
+
+def checkOwnEvent(event, levelType, eventValue){
+    if(event.type == 'physical') return false      // Someone operated the device itself
+    return parent.checkPriorEvent(event.device.id, levelType, eventValue, app.id, app.label)
 }
 
 def setLastActionTime(){
@@ -657,171 +649,250 @@ def setLastActionTime(){
 
 // Creates the schedule for start and stop
 def setStartSchedule(){
-    if(!getBaseStartStopDateTime('start')) return
-    timeMillis = getBaseStartStopDateTime('start') - now()
-    if(timeMillis < 0) timeMillis += parent.CONSTDayInMilli() + 5000   // Add seconds to allow stop schedule(s) to run; not sure about this
-    parent.scheduleChildEvent(timeMillis, '', 'runDailyStartSchedule', '', app.id)
+    if(!ttime['start']['dateTime']) return
+    timeMillis = ttime['start']['dateTime'] - now()
+    if(timeMillis < 0) timeMillis += parent.CONSTDayInMilli() + 1500   // Add seconds to allow stop schedule(s) to run; not sure about this
+    setScheduleEvent(timeMillis, '', 'runDailyStartSchedule', '', true)
+    putLog(656, 'trace', 'Scheduling start to run in ' + getTimeText(timeMillis) + '.')
     
     return true
 }
 
 def setStopSchedule(){
-    if(!getBaseStartStopDateTime('stop')) return
+    if(!ttime['stop']['dateTime']) return
     
-    timeMillis = getBaseStartStopDateTime('stop') - now()
+    timeMillis = ttime['stop']['dateTime'] - now()
     if(timeMillis < 0) timeMillis += parent.CONSTDayInMilli()
-    parent.scheduleChildEvent(timeMillis, '', 'runDailyStopSchedule', '', app.id)
+    setScheduleEvent(timeMillis, '', 'runDailyStopSchedule', '', true)
+    putLog(667, 'trace', 'Scheduling stop to run in ' + getTimeText(timeMillis) + '.')
 
     return true
 }
 
-// Performs actual changes at time set with actionStart
+// Performs actual changes at time set with startAction
 // Called only by schedule set in incrementalSchedule
 def runDailyStartSchedule(){
-    putLog(681, 'info', '^ runDailyStartSchedule ^')
+    putLog(675, 'info', '^ runDailyStartSchedule ^')
+    thisAppType = 'schedule'
+    atomicState.remove('incrementalRuns')
+	atomicState.remove('incrementalChanges')
 
+    setScheduleTime()
     setStartSchedule()        // Reschedule
     setStopSchedule()    // Need to do this for first time it runs (could be in initialize instead)
 
-    if(settings['timeTypeStop'] && settings['timeTypeStop'] != 'none') setScheduleTime()
-    if(checkIfIncremental()) parent.scheduleChildEvent(atomicState.baseFrequency, '', 'runIncrementalSchedule', '', app.id)
+    if(settings['stopTimeType'] && settings['stopTimeType'] != 'none') setScheduleTime()
+    if(continuous) {
+        setScheduleEvent(baseFrequency, '', 'runIncrementalSchedule', '', true)
+        putLog(687, 'trace', 'Initiating incremental schedule in ' + getTimeText(baseFrequency) + '.')
+        atomicState.lastIncrementalActive = true
+    }
 
     if(!getEnvironmentActive()) {
-        if(atomicState.stopTime) atomicState.activeAtStart = false
+        putLog(692, 'trace', 'Schedule environment is inactive; suspending schedule.')
+        if(ttime['stop']['time']) atomicState.activeAtStart = false
+        if(continuous) atomicState.lastIncrementalActive = false
         return
     }
-    if(atomicState.stopTime) atomicState.activeAtStart = true
+    if(ttime['stop']['time']) atomicState.activeAtStart = true
     
-    if(settings['startMode']) parent.changeMode(settings['startMode'], app.id)
-
-    brightnessMap = getLevelMap('brightness', 'start')
-    tempMap = getLevelMap('temp', 'start')
-    hueMap = getLevelMap('hue', 'start')
-    satMap = getLevelMap('sat', 'start')
-    if(hueMap || satMap) tempMap = ''
-    scheduleMap = parent.combineMaps(brightnessMap, tempMap, hueMap, satMap, '', app.id)
-    settings['controlDevice'].each{singleDevice->
-        clearNonScheduleFromTable(singleDevice.id, scheduleMap) // clear out any "manual overrides"
-        parent.mergeMapToTable(singleDevice.id, 'schedule', scheduleMap, app.id)
-        stateValue = performToggle(singleDevice, settings['actionStart'])
-        parent.mergeMapToTable(singleDevice.id, 'state', stateValue, app.id)
-        putLog(708, 'debug', '[' + singleDevice + '] schedule Start ' + scheduleMap)
-        //if(stateValue || parent.checkIsOn(singleDevice, app.id)) parent.setDeviceSingle(singleDevice, app.id)
+    if(settings['startMode']) parent.changeMode(settings['startMode'], app.label)
+    
+    if(!settings['outputDevice']) {     // Exit if just doing mode
+    	setLastActionTime()
+        return
     }
-    parent.setDeviceMulti(settings['controlDevice'], 'time', app.id)
-    setLastActionTime()
 
-    if(!atomicState.stopTime) {
+    def stateLogMessage = ''
+    def scheduleMap = buildAllLevelMaps('start')
+    parent.mergeMapToTableMulti(settings['outputDevice'], 'schedule', scheduleMap, app.label)
+    settings['outputDevice'].each{singleDevice->
+        clearNonScheduleFromTable(singleDevice.id, scheduleMap) // clear out any "manual overrides"
+        stateValue = performToggle(singleDevice, settings['startAction'])
+        parent.mergeMapToTableSingle(singleDevice, 'state', stateValue, app.label)
+        if(stateValue) {
+            if(stateLogMessage) stateLogMessage += ', '
+            stateLogMessage += '[' + singleDevice + '] ' + stateValue
+        }
+        //if(stateValue || parent.checkIsOn(singleDevice, app.label)) parent.setDeviceSingle(singleDevice, app.id, app.label)
+    }
+    setLastActionTime()
+    parent.setDeviceMulti(settings['outputDevice'], 'time', app.id, app.label)
+
+    if(!ttime['stop']['time']) {
         atomicState.remove('startTime')
+        atomicState.remove('startDateTime')
         clearScheduleDevicesFromTable()
     }
-    putLog(718, 'info', '¬ runDailyStartSchedule ¬')
+    if(scheduleMap || stateLogMessage) logMessage = 'Schedule start setting device actions ' + stateLogMessage + ' and applying these settings: ' + scheduleMap
+    if(!scheduleMap && !stateLogMessage) logMessage = 'Schedule start not doing anything'
+    if(ttime['stop']['time']) logMessage += '. Stopping in ' + getTimeText(ttime['total']) + '.'
+    if(logMessage) putLog(730, 'trace', logMessage)
+    putLog(731, 'info', '¬ runDailyStartSchedule ¬')
 }
 
-// Performs actual changes at time set with actionStart
+// Performs actual changes at time set with startAction
 // Called only by schedule set in incrementalSchedule
 def runDailyStopSchedule(){
-    putLog(724, 'info', '^ runDailyStopSchedule')
-
-    unschedule('runIncrementalSchedule')    //This doesn't seem to work
-    setStopSchedule()        // Don't run Start Schedule, because we don't want to trigger setScheduleTime within dailyStopSchedule - if we do, it must be prior to removing state vars
+    putLog(737, 'info', '^ runDailyStopSchedule')
+    unschedule('runIncrementalSchedule')
+    thisAppType = 'schedule'
+    setScheduleTime()
+    setStopSchedule()
     
-    activeAtStart = atomicState.activeAtStart
-    atomicState.remove('startTime')        // Clear out schedule times (can changed with sunrise/sunset)
-    atomicState.remove('stopTime')
-    atomicState.remove('stopDateTime')
-    atomicState.remove('totalTime')
-    atomicState.remove('baseFrequency')
-    atomicState.remove('activeAtStart')
-    
-    clearSchedule()        // Clear schedule from master table
-    
-    if(!activeAtStart) {
-        putLog(740, 'trace', 'Inactive at start; skipping stop actions.')
+    if(!atomicState.activeAtStart) {
+        putLog(744, 'trace', 'Inactive at start; skipping stop actions.')
         return
     }
 
-    if(settings['stopMode']) parent.changeMode(settings['stopMode'], app.id)
-
-    brightnessMap = getLevelMap('brightness', 'stop')
-    tempMap = getLevelMap('temp', 'stop')
-    hueMap = getLevelMap('hue', 'stop')
-    satMap = getLevelMap('sat', 'stop')
-    if(hueMap || satMap) tempMap = ''
-    scheduleMap = parent.combineMaps(brightnessMap, tempMap, hueMap, satMap, '', app.id)
-    settings['controlDevice'].each{singleDevice->
-        parent.mergeMapToTable(singleDevice.id, 'schedule', scheduleMap, app.id)
-        stateValue = performToggle(singleDevice, settings['actionStop'])
-
-        parent.mergeMapToTable(singleDevice.id, 'state', stateValue, app.id)
-        if(scheduleMap.size() > 0) putLog(757, 'debug', '[' + singleDevice + '] schedule Stop ' + scheduleMap)
+    if(settings['stopMode']) parent.changeMode(settings['stopMode'], app.label)
+    
+    if(!settings['outputDevice']) {
+    	setLastActionTime()
+        putLog(752, 'info', '¬ runDailyStopSchedule ¬')
+        return
     }
-    parent.setDeviceMulti(settings['controlDevice'], 'time', app.id)
+
+    def logMessage = ''
+    def scheduleMap = buildAllLevelMaps('stop')
+    def stateValue = ''
+    parent.mergeMapToTableMulti(settings['outputDevice'], 'schedule', scheduleMap, app.label)
+    settings['outputDevice'].each{singleDevice->
+        stateValue = performToggle(singleDevice, settings['stopAction'])
+        parent.mergeMapToTableSingle(singleDevice, 'state', stateValue, app.label)
+        if(stateValue) {
+            if(logMessage) logMessage += ', '
+            logMessage += '[' + singleDevice + '] ' + stateValue
+        }
+    }
     setLastActionTime()
-    putLog(761, 'info', '¬ runDailyStopSchedule ¬')
+    parent.setDeviceMulti(settings['outputDevice'], 'time', app.id, app.label)
+    if(scheduleMap || logMessage) logMessage = 'Schedule stop setting device actions ' + logMessage + ' and applying these settings: ' + scheduleMap
+    if(!scheduleMap && !logMessage) logMessage = 'Schedule stop not doing anything.'
+    if(getLogLevel() == 5 && continuous){
+        logMessage += ' Incremental ran ' +  atomicState.incrementalRuns + ' times, and applied changes ' + atomicState.incrementalChanges + ' times.'
+        atomicState.remove('incrementalRuns')
+        atomicState.remove('incrementalChanges')
+    }
+    clearSchedule(true)        // Clear schedule from master table
+    if(logMessage) putLog(778, 'trace', logMessage)
+    putLog(779, 'info', '¬ runDailyStopSchedule ¬')
 }
 
 // Is unscheduled from runDailyStopSchedule
 def runIncrementalSchedule(){
-    if(!atomicState.stopDateTime) return
-    if(atomicState.stopDateTime < now()) return        // This should never happen; add error? Reset state vars?
+    putLog(784, 'debug', '^ runIncrementalSchedule')
+    thisAppType = 'schedule'
+        
+    getScheduleTime()
+    
+    if(getLogLevel() == 5) atomicState.incrementalRuns++
+        
+    if(!settings['outputDevice']) return
+    if(!ttime['stop']['dateTime']) return
+    if(!continuous) return
 
-    if(!getEnvironmentActive()) {
-        // Remove table entries, to be re-added if schedule becomes active again
-        clearScheduleDevicesFromTable()
-        parent.scheduleChildEvent(parent.CONSTScheduleMinimumInactiveFrequencyMilli(), '', 'runIncrementalSchedule', '', app.id)        // Reschedule (if not active)
+    def anyOn = parent.checkAnyOnMulti(settings['outputDevice'], app.label)
+    def activeEnvironment = getEnvironmentActive()
+    if(!activeEnvironment || !anyOn) {
+        minimumFrequency = parent.CONSTScheduleMinimumInactiveFrequencyMilli()
+        setScheduleEvent(minimumFrequency, '', 'runIncrementalSchedule', '', true)        // Reschedule (if not active)
+        if(lastIncrementalActive) {
+            atomicState.lastIncrementalActive = false
+        }
+        if(!activeEnvironment) putLog(803, 'debug', 'Schedule environment is not active, rescheduling incremental for ' + getTimeText(minimumFrequency) + '.')
+        if(!anyOn) putLog(804, 'debug', 'No devices are on, rescheduling incremental for ' + getTimeText(minimumFrequency) + '.')
         return
     }
     
-    //putLog(776, 'info', '^ runIncrementalSchedule ^')
-    allDevicesOff = true           // True is to set time as CONSTScheduleMinimumInactiveFrequencyMilli; not using checkAnyOnMulti because already looping devices
-    incrementalUpdate = false
-    settings['controlDevice'].each{singleDevice->
-        if(parent.checkIsOn(singleDevice, app.id)) allDevicesOff = false
-        brightnessMap = getIncrementalMaps(singleDevice, 'brightness')
-        tempMap = getIncrementalMaps(singleDevice, 'temp')
-        hueMap = getIncrementalMaps(singleDevice, 'hue')
-        satMap = getIncrementalMaps(singleDevice, 'sat')
-        if(hueMap || satMap) tempMap = ''
-        incrementalMap = parent.combineMaps(brightnessMap, tempMap, hueMap, satMap, '', app.id)
-        if(incrementalMap) {
-            putLog(788, 'debug', '[' + singleDevice + '] incremental ' + incrementalMap)
-            incrementalUpdate = true
-            parent.mergeMapToTable(singleDevice.id, 'incremental', incrementalMap, app.id)    // There is no 'incremental' table, mergeMapToTable uses to not clear nonSchedule setting(s)
-        }
-        if(!incrementalMap) putLog(792, 'debug', '[' + singleDevice + '] incremental no changes.')
+    setScheduleEvent(baseFrequency, '', 'runIncrementalSchedule', '', true)        // Reschedule
+    
+    if(!lastIncrementalActive) atomicState.lastIncrementalActive = true
+    incrementalUpdate = false       // Tracks if any changes occured in this increment
+
+    def elapsedMillis = parent.getTimeOfDayInMillis(now(), app.label) - ttime['start']['time']
+    if(elapsedMillis < 0) elapsedMillis += parent.CONSTDayInMilli()
+    def percentComplete = (elapsedMillis / ttime['total'])
+    if(percentComplete > 1) percentComplete = 1
+    def incrementalMap = buildAllLevelMaps('incremental', percentComplete)
+    parent.mergeMapToTableMulti(settings['outputDevice'], 'incremental', incrementalMap, app.label)
+    
+    setLastActionTime()
+    if(incrementalMap) parent.setDeviceMulti(settings['outputDevice'], 'time', app.id, app.label)
+    
+    if(getLogLevel() == 5) {
+        if(incrementalMap) atomicState.incrementalChanges++
+        if(incrementalMap) logMessage = 'Incremental schedule applying these settings ' + incrementalMap + ' to these devices ' + settings['outputDevice']
+        if(!incrementalMap) logMessage = 'No incremental changes (' + settings['outputDevice'] + '.'
+        putLog(827, 'debug', logMessage + ' Schedule has been running for ' + getTimeText(elapsedMillis) + ', and is ' + Math.round(percentComplete * 10000) / 100 + '% complete (' + getTimeText(ttime['total'] - elapsedMillis) + ' left). Rescheduling incremental for ' + getTimeText(baseFrequency) + '.')
+    }
+    putLog(829, 'debug', '¬ runIncrementalSchedule ¬')
+}
+
+def buildAllLevelMaps(startType, percentComplete = null){
+    brightnessMap = getLevelMap(startType, 'brightness', percentComplete)
+    hueMap = getLevelMap(startType, 'hue', percentComplete)
+    saturationMap = getLevelMap(startType, 'saturation', percentComplete)
+    if(startType != 'incremental') colorTemperatureMap = getLevelMap(startType, 'colorTemperature', percentComplete)
+    if(startType == 'incremental' && (!hueMap || !saturationMap)) colorTemperatureMap = getLevelMap(startType, 'colorTemperature', percentComplete)
+    return parent.combineMaps(brightnessMap, colorTemperatureMap, hueMap, saturationMap, '', app.label)
+}
+def getLevelMap(startType, levelType, percentComplete){
+    if(startType == 'incremental') level = getIncrementalLevelSingle(levelType, percentComplete)
+    if(startType != 'incremental') level = settings[startType + levelType.capitalize() + 'Level']
+    if(!level) return
+    return [(levelType):[currentLevel:level, appId:app.id]] 
+}
+
+// levelType expects 'brightness', 'colorTemperature', 'hue', 'saturation'
+// With Hue, checks reverse
+def getIncrementalLevelSingle(levelType, percentComplete){
+    if(!levelType) return
+    if(!percentComplete) return
+    
+    startLevel = settings['start' + levelType.capitalize() + 'Level']
+    stopLevel = settings['stop' + levelType.capitalize() + 'Level']
+    
+    if(!startLevel) return
+    if(!stopLevel) return
+
+    forward = false
+    if(startLevel < stopLevel) forward = true
+    
+    if(levelType == 'hue' && settings['hueDirection'] == 'reverse') forward = false
+    if(levelType == 'hue' && settings['hueDirection'] == 'forward') forward = true
+
+    //forward or reverse, except hue going past 360
+    totalRange = Math.abs(startLevel - stopLevel)
+    
+    if(levelType == 'hue'){
+        if(settings['hueDirection'] == 'reverse' && startLevel > stopLevel) totalRange = startLevel - stopLevel
+        if(settings['hueDirection'] == 'forward' && startLevel > stopLevel) totalRange = (360 - startLevel) + stopLevel
+        if(settings['hueDirection'] == 'reverse' && startLevel < stopLevel) totalRange = startLevel + (360 - stopLevel)
     }
     
-    timeMillis = atomicState.baseFrequency
-    if(allDevicesOff && timeMillis < parent.CONSTScheduleMinimumInactiveFrequencyMilli()) timeMillis = parent.CONSTScheduleMinimumInactiveFrequencyMilli()
+    if(forward) resultLevel = Math.round(totalRange * percentComplete + startLevel)
+    if(!forward) resultLevel = Math.round(startLevel - totalRange * percentComplete)
+    if(resultLevel == 0) resultLevel = 1
+    if(levelType == 'hue'){
+        if(resultLevel < 1) resultLevel += 360
+        if(resultLevel > 360) resultLevel = resultLevel - 360
+    }
     
-    parent.scheduleChildEvent(timeMillis, '', 'runIncrementalSchedule', '', app.id)        // Reschedule
-    
-    if(incrementalUpdate) parent.setDeviceMulti(settings['controlDevice'], 'time', app.id)
-    setLastActionTime()
-    //putLog(802, 'info', '¬ runIncrementalSchedule ¬')
-}
-
-def getLevelMap(type, startStop){
-    if(!settings[startStop + '_' + type]) return
-    if(settings[startStop + '_' + type] == 0) return
-
-    return parent.getScheduleLevelMap(type, settings[startStop + '_' + type], app.id)
-}
-
-def getIncrementalMaps(singleDevice, type){
-    newLevel = getIncrementalLevelSingle(singleDevice, type)
-    return parent.getScheduleLevelMap(type, newLevel, app.id)
+    return resultLevel
 }
 
 def subscribeDevices(){
     unsubscribe()
-    subscribe(settings['controlDevice'], 'switch', handleStateChange)
-    subscribe(settings['controlDevice'], 'hue', handleHueChange)
-    subscribe(settings['controlDevice'], 'saturation', handleSatChange)
-    subscribe(settings['controlDevice'], 'colorTemperature', handleTempChange)
-    subscribe(settings['controlDevice'], 'level', handleBrightnessChange)
-    subscribe(settings['controlDevice'], 'speed', handleBrightnessChange)
+    subscribe(settings['outputDevice'], 'switch', handleStateChange)
+    subscribe(settings['outputDevice'], 'hue', handleHueChange)
+    subscribe(settings['outputDevice'], 'saturation', handleSatChange)
+    subscribe(settings['outputDevice'], 'colorTemperature', handleColorTemperatureChange)
+    subscribe(settings['outputDevice'], 'level', handleBrightnessChange)
+    subscribe(settings['outputDevice'], 'speed', handleBrightnessChange)
+    subscribe(location, 'mode', setEnvironmentActive)
+    subscribe(settings['ifPersonHome'], 'presence', setEnvironmentActive)
+    subscribe(settings['ifPersonNotHome'], 'presence', setEnvironmentActive)
     //subscribe(location, 'systemStart', handleSystemBoot)
     //subscribe(location, 'timeZone', handleTimezone)
     return
@@ -836,159 +907,51 @@ def clearSchedule(uninstall = false){
     atomicState.remove('totalTime')
     atomicState.remove('baseFrequency')
     atomicState.remove('activeAtStart')
+    atomicState.remove('incrementalRuns')
+    atomicState.remove('incrementalChanges')
     clearScheduleDevicesFromTable(uninstall)
 }
 
-def clearScheduleDevicesFromTable(uninstall = false){                        // Called from schedule start and stop, or else devices won't have changed
-    if(!uninstall && getBaseStartStopDateTime('start') == getBaseStartStopDateTime('stop')) return    // Prevents lights returning to default settings (and flickering)
-    putLog(844, 'debug', 'Removing scheduled settings from master device table.')
-    settings['controlDevice'].each{singleDevice->
-        parent.clearTableByDeviceAndAppId(singleDevice.id, 'schedule', app.id)
-    }
-}
+// Called from Incremental, so do not use ttime
 
-def clearScheduleFromTable(){                               // called from initialize or where devices may have changed
-    if(getBaseStartStopDateTime('start') == getBaseStartStopDateTime('stop')) return    // Prevents lights returning to default settings (and flickering)
-    putLog(852, 'debug', 'Removing scheduled settings from master device table.')
-    parent.clearTableByAppId('schedule', app.id)
+def clearScheduleDevicesFromTable(uninstall = false){                        // Called from schedule start and stop, or else devices won't have changed
+    // Time check prevents lights returning to default settings (and flickering)
+    if(!uninstall && continuous) return
+    putLog(920, 'debug', 'Removing scheduled settings from master device table.')
+    settings['outputDevice'].each{singleDevice->
+        parent.clearTableByDeviceAndAppId(singleDevice.id, 'schedule', app.id, app.label)
+    }
 }
 
 def clearNonScheduleFromTable(singleDeviceId, settingsMap){
-    if(settingsMap?.'brightness') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'brightness', app.id)
-    if(settingsMap?.'temp') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'temp', app.id)
-    if(settingsMap?.'hue') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'hue', app.id)
-    if(settingsMap?.'sat') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'sat', app.id)
+    if(settingsMap?.'brightness') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'brightness', app.label)
+    if(settingsMap?.'colorTemperature') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'colorTemperature', app.label)
+    if(settingsMap?.'hue') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'hue', app.label)
+    if(settingsMap?.'saturation') parent.clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', 'saturation', app.label)
 }
 
-// Only thing really neede is:
-// 1) If schedule is not running, remove itself from Table
-// 2) Run Daily Start Schedule and let it deal with restarting a schedule
-def handleSystemBoot(){
-    initialize()
-}
-
-// type expects 'brightness', 'temp', 'hue', 'sat'
-// With Hue, checks reverse
-def getIncrementalLevelSingle(singleDevice, type){
-    if(!singleDevice) return
-    if(!type) return
-    if(atomicState.startTime == null) return	// Use ==null to allow midnight as 0
-    if(atomicState.stopTime == null) return	// Use ==null to allow midnight as 0
-    if(!atomicState.totalTime) return
-    if(!settings['start_' + type]) return
-    if(!settings['stop_' + type]) return
-    
-    timeStart = settings['start_' + type]
-    timeStop = settings['stop_' + type]
-	
-    // need to check if time was before schedule started
-    //if(parent.getAppIdForDeviceFromTable(singleDevice, type, app.id) != app.id) return
-
-    elapsedMillis = parent.getTimeOfDayInMillis(now(), app.id) - atomicState.startTime
-    if(elapsedMillis < 0) elapsedMillis += parent.CONSTDayInMilli()
-    percentComplete = Math.round((elapsedMillis / atomicState.totalTime) * 1000) / 1000
-    if(percentComplete > 1) percentComplete = 1
-    forward = false
-    if(timeStart < settings['stop_' + type]) forward = true
-    
-    if(type == 'hue' && settings['hueDirection'] == 'reverse') forward = false
-    if(type == 'hue' && settings['hueDirection'] == 'forward') forward = true
-
-    //forward or reverse, except hue going past 360
-    totalRange = Math.abs(settings['start_' + type] - settings['stop_' + type])
-    
-    if(type == 'hue'){
-        if(settings['hueDirection'] == 'reverse' && timeStart > timeStop) totalRange = timeStart - timeStop
-        if(settings['hueDirection'] == 'forward' && timeStart > timeStop) totalRange = (360 - timeStart) + timeStop
-        if(settings['hueDirection'] == 'reverse' && timeStart < timeStop) totalRange = timeStart + (360 - timeStop)
-    }
-    
-    if(forward) resultLevel = Math.round(totalRange * percentComplete + timeStart)
-    if(!forward) resultLevel = Math.round(timeStart - totalRange * percentComplete)
-    if(type == 'hue'){
-        if(resultLevel < 1) resultLevel += 360
-        if(resultLevel > 360) resultLevel = resultLevel - 360
-    }
-    
-    return resultLevel
-}
-
-// Called from setScheduleTime, so don't use atomicState.startTime or stoopTime
-def checkIfIncremental(){
-    if(!settings['timeTypeStart']) return
-    if(!settings['timeTypeStop'] || settings['timeTypeStop'] == 'none') return
-    if(settings['start_brightness'] && settings['stop_brightness'] && settings['start_brightness'] > 0  && settings['stop_brightness'] > 0) return true
-    if(settings['start_temp'] && settings['stop_temp'] && settings['start_temp'] > 0 && settings['stop_temp'] > 0) return true
-    if(settings['start_hue'] && settings['stop_hue'] && settings['start_hue'] > 0 && settings['stop_hue'] > 0) return true
-    if(settings['start_sat'] && settings['stop_sat'] && settings['start_sat'] > 0 && settings['stop_sat'] > 0) return true
-    return false
-}
-
-def getEnvironmentActive(){
-    if(settings['ifMode'] && !settings['ifMode'].contains(location.mode)) return		// This needs to check both ifMode and new mode is one is changed; otherwise, having ifmode and changing mode would never allow progressive settings
-    
-    if(!parent.checkAnyPeopleHome(settings['personHome'], app.id)) return
-    if(!parent.checkAllPeopleNotHome(settings['personNotHome'], app.id)) return
-    if(!checkIncludeDates()) return
-    return true
-}
-
-// If incremenatal, sets persistent variables for:
-// startTime = time of day (no date) for start
-// stopTime = time of day (no date) for stop
-// stopDateTime = date and time for stop
-// totalTime = duration of schedule in milliseconds
-// baseFrequency = incermental schedule frequency in milliseconds
-def setScheduleTime(){
-    atomicState.remove('startTime')
-    atomicState.remove('stopTime')
-    atomicState.remove('stopDateTime')
-    atomicState.remove('totalTime')
-    atomicState.remove('baseFrequency')
-    
-    startDateTime = getBaseStartStopDateTime('start')
-    stopDateTime = getBaseStartStopDateTime('stop')
-    
-    if(!startDateTime) return
-    
-    startTime = parent.getTimeOfDayInMillis(startDateTime, app.id)
-    atomicState.startTime = startTime
-
-    if(stopDateTime){
-        stopTime = parent.getTimeOfDayInMillis(stopDateTime, app.id)
-        if(stopTime == 0) stopTime += 1                         // If midnight, don't have zero to prevent false null checks.
-        if(startTime == stopTime) stopTime += 1 // Not sure this is actually neccesary
-        if(stopDateTime <= startDateTime) stopDateTime += parent.CONSTDayInMilli()
-        atomicState.stopDateTime = stopDateTime
-        atomicState.stopTime = stopTime
-    }
-    
-    if(!checkIfIncremental()) return
-    
-    totalTime = stopTime - startTime
-    if(totalTime < 2) totalTime += parent.CONSTDayInMilli()
-    baseFrequency = Math.round(totalTime / parent.CONSTScheduleMaximumIncrements())
-    if(baseFrequency < parent.CONSTScheduleMinimumActiveFrequencyMilli()) baseFrequency = parent.CONSTScheduleMinimumActiveFrequencyMilli()
-    
-    if(totalTime) atomicState.totalTime = totalTime
-    if(baseFrequency) atomicState.baseFrequency = baseFrequency
+def getTimeText(timeMillis){
+    if(timeMillis < 3000) return timeMillis.toString() + ' milliseconds'		// Less than 3 seconds, use millis
+    if(timeMillis < 180000) return Math.round(timeMillis / 1000).toString() + ' seconds'	// Less than 3 minutes, use seconds
+    if(timeMillis < 10800000) return Math.round(timeMillis / 60000).toString() + ' minutes'	// Less than 3 hours, use minutes
+    return Math.round(timeMillis / 3600000).toString() + ' hours'	// Less than 3 hours, use minutes
 }
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                         Begin common functions.                          */
+/*                               End logic.                                 */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                         Begin common functions.                          */
+/*                               End logic.                                 */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                         Begin common functions.                          */
+/*                               End logic.                                 */
 /*                                                                          */
 /* ************************************************************************ */
 
@@ -1007,9 +970,9 @@ def setScheduleTime(){
 
 // Not used by schedule or sensor (yet)
 // Needs to be moved back into non-shared
-def buildActionMap(thisType){
-    if(thisType == 'schedule') return
-    if(thisType == 'sensor') return
+def buildActionMap(thisAppType){
+    if(thisAppType == 'schedule') return
+    if(thisAppType == 'sensor') return
 
     return [['action':'on', 'actionText':'turn on', 'descriptionActive':'Turns on', 'description': 'Turn on', 'type':'on', 'defaultButton':1, 'advanced':false],
         ['action':'off', 'actionText':'turn off', 'descriptionActive':'Turns off', 'description': 'Turn off', 'type':'on', 'defaultButton':5, 'advanced':false],
@@ -1017,9 +980,9 @@ def buildActionMap(thisType){
         ['action':'dim', 'actionText':'dim', 'descriptionActive':'Dims', 'description': 'Dim', 'type':'dim', 'defaultButton':4, 'advanced':false],
         ['action':'toggle', 'actionText':'toggle', 'descriptionActive':'Toggles', 'description': 'Toggle', 'type':'other', 'defaultButton':3, 'advanced':false],
         ['action':'resume', 'actionText':'resume schedule', 'descriptionActive':'Resumes schedule (if none, turn off)', 'description': 'Resume schedule (if none, turn off)', 'type':'other', 'advanced':true],
-        ['action':'setBrightness', 'actionText':'set brightness', 'descriptionActive':'Sets brightness', 'description': 'Set brightness', 'type':'other', 'advanced':true],
-        ['action':'setTemp', 'actionText':'set color temperature', 'descriptionActive':'Sets color temperature', 'description': 'Set color temperature', 'type':'other', 'advanced':true],
-        ['action':'setColor', 'actionText':'set color', 'descriptionActive':'Sets color', 'description': 'Set color', 'type':'other', 'advanced':true],
+        ['action':'brightness', 'actionText':'set brightness', 'descriptionActive':'Sets brightness', 'description': 'Set brightness', 'type':'other', 'advanced':true],
+        ['action':'colorTemperature', 'actionText':'set color temperature', 'descriptionActive':'Sets color temperature', 'description': 'Set color temperature', 'type':'other', 'advanced':true],
+        ['action':'color', 'actionText':'set color', 'descriptionActive':'Sets color', 'description': 'Set color', 'type':'other', 'advanced':true],
         ['action':'cycleColor', 'actionText':'cycle through colors', 'descriptionActive':'Cycles through colors', 'description': 'Cycle through colors', 'type':'other', 'advanced':true]]
 }
                                      
@@ -1043,6 +1006,11 @@ def displayLabel(text, width = 12){
     paragraph('<div style="background-color:#DCDCDC"><b>' + text + '</b></div>', width:width)
 }
 
+def displayMessage(infoText = '', warningText = '', errorText = '', noDisplayIcon = null, width=12){
+    if(infoText) displayInfo(infoText, noDisplayIcon, width)
+    if(warningText) displayWarning(warningText, noDisplayIcon, width)
+    if(errorText) displayError(errorText, noDisplayIcon, width)
+}
 
 def displayInfo(text, noDisplayIcon = null, width=12){
     if(!text) return
@@ -1056,13 +1024,6 @@ def displayInfo(text, noDisplayIcon = null, width=12){
     text = ''
 }
 
-def displayError(text, noDisplayIcon = null, width=12){
-    if(!text) return
-    if(noDisplayIcon) paragraph('<div style="background-color:Bisque">' + text + '</div>', width:width)
-    if(!noDisplayIcon) paragraph('<div style="background-color:Bisque">' + errorIcon  + ' ' + text + '</div>', width:width)
-    errorMessage = ''
-}
-
 def displayWarning(text, noDisplayIcon = null, width=12){
     if(!text) return
     if(noDisplayIcon) paragraph('<div style="background-color:LemonChiffon">' + text + '</div>', width:width)
@@ -1070,49 +1031,100 @@ def displayWarning(text, noDisplayIcon = null, width=12){
     warningMessage = ''
 }
 
+def displayError(text, noDisplayIcon = null, width=12){
+    if(!text) return
+    if(noDisplayIcon) paragraph('<div style="background-color:Bisque">' + text + '</div>', width:width)
+    if(!noDisplayIcon) paragraph('<div style="background-color:Bisque">' + errorIcon  + ' ' + text + '</div>', width:width)
+    errorMessage = ''
+}
+
 def highlightText(text, width=12){
     if(!text) return
     return '<div style="background-color:Wheat">' + text + '</div>'
 }
 
-def addFieldName(text, fieldName){
-    if(!fieldName) return
-    if(getLogLevel() != 5) return text
-    return text + ' [' + fieldName + ']'
+def addFieldName(fieldTitle, fieldName){
+    if(!fieldName) return fieldTitle
+    if(getLogLevel() != 6) return fieldTitle
+    return fieldTitle + ' [' + fieldName + ']'
 }
                                      
 def displayNameOption(){
-    displayNameOptionComplete()
-    displayNameOptionIncomplete()
-}
-def displayNameOptionComplete(){
-    if(!app.label) return
-    displayLabel(thisDescription.capitalize() + ' name:',2)
-    label title: '', required: false, width: 10, submitOnChange:true
-}
-def displayNameOptionIncomplete(){
-    if(app.label) return
-    fieldTitle = 'Set name for this ' + thisDescription + ' setup:'
-    displayLabel(highlightText(fieldTitle))
-    label title: '', width:12, submitOnChange:true
-    displayInfo('Name this ' + thisDescription + ' setup. Each ' + thisDescription + ' setup must have a unique name.')
+    def complete = 'complete'
+	if(!app.label) complete = 'incomplete'
+    fieldTitle = fieldTitles()['name'][complete]
+    if(complete == 'incomplete') fieldTitle = highlightText(fieldTitle)
+    def labelWidth = 12
+    def fieldWidth = 12
+    if(complete == 'complete') labelWidth = 2
+    if(complete == 'complete') fieldWidth = 10
+    displayLabel(fieldTitle,labelWidth)
+    label title: '', required: false, width: fieldWidth, submitOnChange:true
+    if(complete == 'incomplete') displayInfo(messages()['name'][0])
 }
 
-//So many custom options per app.... Either pass params, or move to non-shared
-def displayControllerOption(){
-    if(thisType == 'schedule') return
-    if(thisType == 'sensor' && !sensorMapEntry) return
+def displayAdvancedOption(){
+    if(thisAppType == 'pico' && !settings['inputDevice']) return
+    if(thisAppType == 'pico' && !settings['customActionsSetup'] && !settings['advancedSetup']) return
+    if(thisAppType == 'cube' && !settings['inputDevice']) return
+    if(thisAppType == 'cube' && !settings['customActionsSetup'] && !settings['advancedSetup']) return
+    if(thisAppType != 'sensor' && !settings['outputDevice']) return
+    if(thisAppType == 'schedule'){
+        if(!ttime['start']['valid']) return
+        if(!ttime['stop']['valid']) return
+    }
+    if(anyErrors) return
+    
+    fieldName = 'advancedSetup'
+    
+    complete = 'complete'
+	if(settings[fieldName]) complete = 'incomplete'
+    fieldTitle = fieldTitles()[fieldName][complete]
+    
+    displayBoolField(fieldName, fieldTitle[0], fieldTitle[1], false)
+}
+
+def displayInputDeviceOption(){
     if(!app.label) return
-    fieldName = 'controllerDevice'
-    resetControllerDevices(fieldName)
-    fieldOptions = ''
-    if(state['controllerButtonValue'] == null) state['controllerButtonValue'] = true
-    if(state['controllerButtonValue']){
-        fieldOptions = controllerDeviceOptions
+    if(thisAppType == 'schedule') return
+    if(thisAppType == 'sensor' && !sensorMapEntry) return
+    
+    def fieldName = 'inputDevice'
+    def complete = 'complete'
+	if(!settings[fieldName]) complete = 'incomplete'
+
+    def fieldTitles = fieldTitles()[fieldName][complete]
+    if(thisAppType == 'sensor'){
+    	fieldTitle = fieldTitles[0]
+        if(complete == 'complete' && settings[fieldName].size() > 1) fieldTitle = fieldTitles[3]
+    }
+    if(thisAppType == 'pico'){
+    	fieldTitle = fieldTitles[1]
+        if(complete == 'complete' && settings[fieldName].size() > 1) fieldTitle = fieldTitles[4]
+    }
+    if(thisAppType == 'cube'){
+    	fieldTitle = fieldTitles[2]
+        if(complete == 'complete' && settings[fieldName].size() > 1) fieldTitle = fieldTitles[5]
+    }
+    
+    def messages = messages()[fieldName]
+    if(thisAppType == 'pico' && complete == 'incomplete') displayInfo(messages[0])
+    
+    // Move to another function (return fieldOptions?)
+    // This changes fieldName, must come after fieldTitle and messages are set
+    def fieldOptions = ''
+    resetInputDevices(fieldName)
+    if(state['inputDeviceFilterValue'] == null) state['inputDeviceFilterValue'] = true
+    useFilteredinputDeviceList = false
+    if(state['inputDeviceFilterValue'] && (inputDeviceOptions || parent.getDeviceList())) useFilteredinputDeviceList = true
+    if(useFilteredinputDeviceList) resetInputDevices(fieldName)
+    if(!useFilteredinputDeviceList) syncInputDeviceIds(fieldName)
+    if(useFilteredinputDeviceList){
+        fieldOptions = inputDeviceOptions
         if(parent.getDeviceList() && !fieldOptions) return
     }
     if(fieldOptions) {
-        fieldName += 'Id'
+    	fieldName += 'Id'
         newValue = []
         if(fieldOptions.size() == 1) {
             app.updateSetting(fieldName, [type: 'enum', value: fieldOptions.keySet()])
@@ -1120,125 +1132,367 @@ def displayControllerOption(){
         }
     }
     
-    displayControllerOptionComplete(fieldName, fieldOptions)
-    displayControllerOptionIncomplete(fieldName, fieldOptions)
-}
-def displayControllerOptionComplete(fieldName, fieldOptions){
-    if(!settings[fieldName]) return
-    if(thisType == 'cube') fieldTitle = 'MagicCube'
-    if(thisType == 'pico') fieldTitle = 'Pico controller'
-    if(thisType == 'sensor') fieldTitle = 'Sensor'
-    if(settings[fieldName].size() > 1) fieldTitle += 's:'
     capability = 'capability.pushableButton'
-    if(thisType == 'sensor') capability = 'capability.' + sensorMapEntry.'capability'
-    if(fieldOptions) displaySelectField(fieldName, fieldTitle, fieldOptions, true, true, 'controllerButton')
-    if(!fieldOptions) displayDeviceSelectField(fieldName, fieldTitle, capability, true, 'controllerButton')
+    if(thisAppType == 'sensor') capability = 'capability.' + sensorMapEntry.'capability'
+    if(fieldOptions) displaySelectField(fieldName, fieldTitle, fieldOptions, true, true, 'inputDeviceFilter')
+    if(!fieldOptions) displayDeviceSelectField(fieldName, fieldTitle, capability, true, 'inputDeviceFilter')
+    
+    if(thisAppType == 'pico' && complete == 'complete') displayInfo(messages[1])
 }
-def displayControllerOptionIncomplete(fieldName, fieldOptions){
-    if(settings[fieldName]) return
-    if(thisType == 'pico') displayInfo('Select which Lutron Caseta(s) and/or Pico(s) to control. You can select multiple devices, but all should have the same number of buttons.')
-    if(fieldOptions) displayInfo('If you don\'t see the device you want, make sure you have it selected in the Master app.')
-    if(thisType == 'pico') fieldTitle = 'Select button device(s) to setup:'
-    if(thisType == 'cube') fieldTitle = 'Select MagicCube(s) to setup:'
-    if(thisType == 'sensor') fieldTitle = 'Select sensor(s) to setup:'
-    capability = 'capability.pushableButton'
-    if(thisType == 'sensor') capability = 'capability.' + sensorMapEntry.'capability'
-    if(fieldOptions) displaySelectField(fieldName, fieldTitle, fieldOptions, true, true, 'controllerButton')
-    if(!fieldOptions) displayDeviceSelectField(fieldName, fieldTitle, capability, true, 'controllerButton')
+def setInputDeviceById(deviceIdName, deviceName, capability){
+    app.removeSetting(deviceName)
+    if(!settings[deviceIdName]) return
+    if(!(parentDeviceList = parent.getDeviceList())) return
+    newVar = []
+    settings[deviceIdName].each{deviceId->
+        foundDevice = parentDeviceList.find{it.id == deviceId}
+        // Not in the Master app's list: keep the device already selected here (so its name stays available)
+        if(!foundDevice) foundDevice = settings[deviceName]?.find{it.id == deviceId}
+        if(foundDevice) newVar.add(foundDevice)
+    }
+    if(newVar) app.updateSetting(deviceName, [type: 'capability.' + capability, value: newVar])
 }
-def controllerOptionProcessParentDeviceList(capability){
+def syncInputDeviceIds(deviceName){
+    if(!deviceName) return
+    idName = deviceName + 'Id'
+    if(!settings[deviceName]){
+        if(settings[idName]) app.removeSetting(idName)
+        return
+    }
+    deviceIds = settings[deviceName].collect{it.id}
+    if(deviceIds.toSet() != (settings[idName] ?: []).toSet()) app.updateSetting(idName, [type: 'enum', value: deviceIds])
+}
+
+def displayOutputDeviceOption(){
+    if(thisAppType != 'schedule' && !inputDevice) return
+    if(anyErrors) return
+    
+    def fieldName = 'outputDevice'
+    
+    def complete = 'complete'
+	if(!settings[fieldName]) complete = 'incomplete'
+    
+    def fieldTitle = fieldTitles()[fieldName][complete][0]
+    def message = ''
+    if(thisAppType == 'sensor' && settings['inputDevice'].size() == 1) fieldTitle = fieldTitles()[fieldName][complete][1]
+    if(thisAppType == 'sensor' && settings['inputDevice'].size() > 1) fieldTitle = fieldTitles()[fieldName][complete][2]
+    if(thisAppType == 'sensor' && sensorMapEntry.'type' == 'bool') message = messages()[fieldName][0].replace('{start}',sensorMapEntry.'start').replace('{stop}',sensorMapEntry.'stop')
+
+    capabilitiesType = 'switch'
+    if(state['outputDeviceFilterValue'] == 1) capabilitiesType = 'switchLevel'
+    if(state['outputDeviceFilterValue'] == 2) capabilitiesType = 'colorMode'
+    
+    displayInfo(message)                                                                                                                      
+    displayDeviceSelectField(fieldName, fieldTitle, 'capability.' + capabilitiesType, true, 'outputDeviceFilter')
+}
+def inputDeviceOptionProcessParentDeviceList(capability){
     if(!allDeviceOptions) return
     if(!capability) return
-    controllerList = [:]
+    inputDeviceList = [:]
     //fullList = [:]
     allDeviceOptions.each{singleDevice->
         if(singleDevice.hasCapability(capability.capitalize())){
-            controllerMatch = controllerOptionProcessParentDeviceListMatch(singleDevice)
-            if(controllerMatch) controllerList.put([singleDevice.'id', getDeviceName(singleDevice)])    // This confirmed works
-            //if(!controllerMatch) fullList.put([singleDevice.'id', getDeviceName(singleDevice)])
+            inputDeviceMatch = inputDeviceOptionProcessParentDeviceListMatch(singleDevice)
+            if(inputDeviceMatch) inputDeviceList.put([singleDevice.id, getDeviceName(singleDevice)])    // This confirmed works
+            //if(!inputDeviceMatch) fullList.put([singleDevice.'id', getDeviceName(singleDevice)])
         }
     }
-    if(settings['controllerDeviceId']){
-        settings['controllerDeviceId'].each{controllerDeviceIdValue->
-            if(!controllerList.containsKey(controllerDeviceIdValue)){
-                controllerList.put([controllerDeviceIdValue, 'test'])
+    if(settings['inputDeviceId']){
+        settings['inputDeviceId'].each{inputDeviceIdValue->
+            if(!inputDeviceList.containsKey(inputDeviceIdValue)){
+                // Not in the Master app's list, so the name comes from the device already selected here
+                missingDevice = settings['inputDevice']?.find{it.id == inputDeviceIdValue}
+                missingDeviceName = inputDeviceIdValue
+                if(missingDevice) missingDeviceName = getDeviceName(missingDevice)
+
+                inputDeviceList.put([inputDeviceIdValue, missingDeviceName + ' (not selected in Master app)'])
             }
         }
     }
-    if(!controllerList) return
-    return controllerList.sort{it.value.toLowerCase()}
+    if(!inputDeviceList) return
+    return inputDeviceList.sort{it.value.toLowerCase()}
 }
-
-def displayAdvancedOption(){
-    if((thisType == 'pico' || thisType == 'magicCube') && !settings['controllerDevice']) return
-    if(thisType != 'sensor' && !settings['controlDevice']) return
-    if(anyErrors) return        // Only pico or cube
-    fieldName = 'advancedSetup'
-    if((thisType != 'schedule' && thisType != 'sensor') && !controllerDevice && !settings[fieldName]) return        // schedule doesn't have controllerDevice, and sensor needs advanced before controllerDevice
-    if(!settings['customActionsSetup'] && !settings[fieldName] && (thisType == 'pico' || thisType == 'cube')) return
-    if(thisType != 'sensor' && !settings['controlDevice']) return
-    if(thisType == 'schedule'){
-        if(!validateTimes('start')) return
-        if(!validateTimes('stop')) return
-        if(!settings['actionStart']) return
-        if(!settings['actionStop']) return
-    }
+def displayScheduleSection(){
+    if(thisAppType != 'schedule' && !inputDevice) return
+    if(thisAppType != 'schedule' && !settings['advancedSetup']) return
+    // if pico or cube, and !checkAnyDeviceSet, return
     
-    displayAdvancedOptionEnabled(fieldName)
-    displayAdvancedOptionDisabled(fieldName)
+    def fieldName = 'schedule'
+    
+    def complete = 'complete'
+	if(!settings['startTimeType'] || !settings['stopTimeType']) complete = 'incomplete'
+
+    def hidden = true
+    if(complete == 'incomplete') hidden = false
+    if(!ttime['start']['valid']) hidden = false
+    if(!ttime['stop']['valid']) hidden = false
+    if(thisAppType != 'schedule' && settings['startTime'] && settings['startTime'] == settings['stopTime']) hidden = false
+    
+    def message = ''
+    def error = ''
+    if(thisAppType != 'schedule' && !settings['startTimeType'] && ttime['start']['valid'] && ttime['stop']['valid'] && 
+       !settings['days']  && !settings['includeDates'] && !settings['excludeDates']) message = messages()[fieldName][0]
+// Message 2 will wipe out message 1
+    if(thisAppType == 'schedule' && ttime['start']['dateTime'] && ttime['stop']['dateTime'] && ttime['start']['dateTime'] > ttime['stop']['dateTime']) message = messages()[fieldName][1].replace('{hours}',Math.round((ttime['stop']['dateTime'] + parent.CONSTDayInMilli() - ttime['start']['dateTime']) / parent.CONSTHourInMilli()).toString())
+    if(settings['days'] || settings['includeDates'] || settings['excludeDates']) message = messages()[fieldName][2]
+    if(thisAppType != 'schedule' && settings['startTime'] && settings['startTime'] == settings['stopTime']) error = messages()[fieldName][3].replace('dateTime',Math.round((ttime['stop']['dateTime'] + parent.CONSTDayInMilli() - ttime['stop']['dateTime']) / parent.CONSTHourInMilli()).toString())
+    
+    if(thisAppType != 'schedule') section(){}
+    sectionTitle = [getTimeSectionTitle(fieldName,'start'),getTimeSectionTitle(fieldName,'stop')].join('<br>')
+
+    section(hideable: true, hidden: hidden, sectionTitle){
+        displayInfo(error)
+        if(thisAppType != 'schedule') displayInfo(message)
+        displayTimeTypeOption('start')
+        displayTimeOption('start')
+        displaySunriseTypeOption('start')
+        displaySunriseOffsetOption('start')
+        displayTimeTypeOption('stop')
+        displayTimeOption('stop')
+        displaySunriseTypeOption('stop')
+        displaySunriseOffsetOption('stop')
+        if(thisAppType == 'schedule') displayInfo(message)
+    }
+    displayDaysAndDatesSection(thisAppType)
 }
-def displayAdvancedOptionEnabled(fieldName){
-    if(!settings[fieldName]) return
-    def fieldTitleTrue = 'Showing advanced setup.'
-    displayBoolField(fieldName, fieldTitleTrue, fieldTitleFalse, false)
-}
-def displayAdvancedOptionDisabled(fieldName){
-    if(settings[fieldName]) return
-    def fieldTitleTrue = 'Keeping it simple.'
-    def fieldTitleFalse = 'Click to show advanced setup.'
-    displayBoolField(fieldName, fieldTitleTrue, fieldTitleFalse, false)
+def getTimeSectionTitle(fieldName,startType){
+    def sectionTitle = sectionTitles(startType)[fieldName]
+    def time = settings[startType + 'Time']
+    def timeType = settings[startType + 'TimeType']
+    def sunType = settings[startType + 'TimeSunType']
+    def offset = settings[startType + 'TimeSunOffset']
+    
+    if(!settings['startTimeType'] && !settings['stopTimeType']) return sectionTitle[0]	// Click to set
+    if(settings['startTime'] && settings['stopTime'] && settings['startTime'] == settings['stopTime']) return sectionTitle[1]	// Always
+    if(startType == 'stop' && timeType == 'none') return sectionTitle[2] 	// No end
+    if(timeType == 'time'){
+    	if(time) return sectionTitle[3].replace('{dateTime}',Date.parse("yyyy-MM-dd'T'HH:mm:ss", settings[startType + 'Time']).format('h:mm a', location.timeZone))		// At {time}
+        return sectionTitle[4]		// At a specific time
+    }
+    if(timeType in ['sunrise','sunset']){
+    	if(!sunType)  return sectionTitle[5]		// Based on sunrise/set
+        if(sunType == 'at') return sectionTitle[6]	// At sunrise/set
+        if(!offset) return sectionTitle[7]	//before/after sunrise/set
+        if(!ttime[startType]['valid']) return sectionTitle[8]
+        return sectionTitle[9].replace('{sunrise}', getSunriseTime(settings[startType + 'TimeType'], settings[startType + 'TimeSunOffset'], settings[startType + 'TimeSunType']))
+    }
+    return ''
 }
 
-def displayControlDeviceOption(){
-    if(thisType == 'sensor' && !settings['controllerType']) return
-    if(thisType != 'schedule' && !controllerDevice) return        // Can't be settings because... Hubitat is retarded and doesn't update the settings variable with app.updateSettings
-    if(anyErrors) return
-    fieldName = 'controlDevice'
-    displayControlDeviceOptionComplete(fieldName)
-    displayControlDeviceOptionIncomplete(fieldName)
-    if(thisType == 'sensor' && sensorMapEntry.'type' == 'bool') displayInfo('Note the sensor routine starts with "' + sensorMapEntry.'start' + '" and stops with "' + sensorMapEntry.'stop' + '". It will only run if the prior instance has stopped.')
-}
-def displayControlDeviceOptionComplete(fieldName){
-    if(!settings[fieldName]) return
-    fieldTitle = 'Device to control:'
-    if(settings[fieldName].size() > 1) fieldTitle = 'Devices to control:'
-    capabilitiesType = 'switch'
-    if(state['controlButtonValue'] == 1) capabilitiesType = 'switchLevel'
-    if(state['controlButtonValue'] == 2) capabilitiesType = 'colorMode'
+def displayTimeTypeOption(startType){
+    if(thisAppType == 'schedule' && startType == 'stop' && !ttime['start']['dateTime']) return
+    if(thisAppType != 'schedule' && startType == 'stop' && !ttime['start']['valid']) return
 
-    displayDeviceSelectField(fieldName, fieldTitle, 'capability.' + capabilitiesType, true, 'controlButton')
-}
-def displayControlDeviceOptionIncomplete(fieldName){
-    if(settings[fieldName]) return
-    fieldTitle = 'Select all device(s) to control with the ' + thisDescription + ':'
-    if(thisType == 'sensor' && settings['controllerDevice'].size() == 1) fieldTitle = 'Select all device(s) to control with the sensor:'
-    if(thisType == 'sensor' && settings['controllerDevice'].size() > 1) fieldTitle = 'Select all device(s) to control with the sensors:'
-    capabilitiesType = 'switch'
-    if(state['controlButtonValue'] == 1) capabilitiesType = 'switchLevel'
-    if(state['controlButtonValue'] == 2) capabilitiesType = 'colorMode'
+    def fieldName = 'timeType'
+    
+    def complete = 'complete'
+	if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+    
+    replaceText = startType
+    //if(startType == 'stop') replaceText += 'p'
+    def labelText = ''
+    if(startType == 'start' && (!ttime['start']['valid'] || !settings['startTimeType'])) labelText = ''
+    if(!ttime[startType]['valid']) labelText = fieldLabels()[fieldName][0].replace('{startType}',replaceText)
 
-    displayDeviceSelectField(fieldName, fieldTitle, 'capability.' + capabilitiesType, true, 'controlButton')
+    def fieldTitle = fieldTitles(startType)[fieldName][complete][0]
+    if(complete == 'incomplete' && startType == 'stop' && thisAppType == 'schedule') fieldTitle = fieldTitles(startType)[fieldName][complete][1]
+    if(complete == 'incomplete' && startType == 'stop' && thisAppType != 'schedule') fieldTitle = fieldTitles(startType)[fieldName][complete][2]
+
+   	def warning = ''
+    def message = ''
+    if(!ttime['start']['valid']) labelText = fieldLabels()[fieldName][1].replace('{startType}',startType)
+    if(!validateSunriseMinutes(startType)) warning = messages(startType)[fieldName][0].replace('{hours}',Math.round(settings[startType + 'TimeSunOffset'] / 60).toString())
+    
+    if(startType == 'stop') replaceText += 'p'
+    if(!settings['startTimeType']) message = messages(startType)[fieldName][1]
+    
+    fieldEnum = getTimeTypeEnumOptions(startType)
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    
+    displayLabel(labelText)
+    displayWarning(warning)
+	input startType + fieldName.capitalize(), 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(startType), options: fieldEnum, submitOnChange:true
+    displayInfo(message)
+}
+def getTimeTypeEnumOptions(startType){
+    if(startType == 'start') return ['time':'Start at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
+    if(thisAppType == 'schedule') return ['none':'Don\'t stop', 'time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
+    return ['time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
+
+}
+
+def displayTimeOption(startType){
+    if(settings[startType + 'TimeType'] != 'time') return
+    if(startType == 'stop' && settings['stopTimeType'] == 'none') return
+    if(startType == 'stop' && !ttime['start']['valid']) return
+    
+    def fieldName = 'time'
+    
+    def complete = 'complete'
+	if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+
+    def fieldTitle = fieldTitles(startType)[fieldName][complete]
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    def message = ''
+    if(!settings[startType + fieldName.capitalize()]) message = messages(startType)[fieldName]
+    
+    input startType + fieldName.capitalize(), 'time', title: fieldTitle, width: getTypeOptionWidth(startType), submitOnChange:true
+    displayInfo(message)
+}
+
+def displaySunriseTypeOption(startType){
+    if(!['sunrise','sunset'].contains(settings[startType + 'TimeType'])) return
+    if(startType == 'stop' && !ttime['start']['valid']) return
+    
+    def fieldName = 'timeSunType'
+    
+    def complete = 'complete'
+	if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+    
+    fieldEnum = ['at':'At ' + settings[startType + 'TimeType'], 'before':'Before ' + settings[startType + 'TimeType'], 'after':'After ' + settings[startType + 'TimeType']]
+    def fieldTitle = fieldTitles(startType)[fieldName][complete]
+    def message = messages(startType)[fieldName]
+    if(complete == 'complete') {
+        fieldTitle = fieldTitle.replace('{sunrise}',getSunriseTime(settings[startType + 'TimeType']))
+        message = message.replace('{sunrise}',getSunriseTime(settings[startType + 'TimeType']))
+    }
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    
+    input startType + fieldName.capitalize(), 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(startType), options: fieldEnum, submitOnChange:true
+    if(complete == 'incomplete') displayInfo(message)
+}
+// Need to add support for different "units" (seconds, minutes, hours)
+def displaySunriseOffsetOption(startType){
+    if(!['sunrise','sunset'].contains(settings[startType + 'TimeType'])) return
+    if(startType == 'stop' && !ttime['start']['valid']) return
+    if(!['before','after'].contains(settings[startType + 'TimeSunType'])) return
+    
+    def fieldName = 'timeSunOffset'
+    
+    def complete = 'complete'
+	//if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+    
+    def fieldTitle = fieldTitles(startType)[fieldName][complete]
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    def message = messages(startType)[fieldName]
+    
+    input startType + fieldName.capitalize(), 'number', title: fieldTitle, width: getTypeOptionWidth(startType), submitOnChange:true
+    if(!settings[startType + fieldName.capitalize()]) displayInfo(message)
+    if(settings[startType + fieldName.capitalize()] && !validateSunriseMinutes(startType)) displayWarning(message)
+}
+
+def fieldTitles(startType = ''){
+    def map = [:]
+	map['name'] = [
+        complete:thisAppType.capitalize() + ' name:',
+        incomplete:'Set name for this ' + thisAppType + ' setup:'
+        ]
+    map['advancedSetup'] = [
+            complete:['Keeping it simple.',
+                      'Click to show advanced setup.'],
+            incomplete:['Showing advanced setup.',
+                        '']
+            ]
+    map['inputDevice'] = [
+        complete:['Sensor', 'Pico controller', 'MagicCube', 
+                  'Sensors', 'Pico controllers', 'MagicCubes'],
+        incomplete:['Select sensor(s) to setup:',
+                    'Select button device(s) to setup:',
+                    'Select MagicCube(s) to setup:']
+        ]
+    map['outputDevice'] = [
+        complete:['Device to control:','Devices to control:'],
+        incomplete:['Select all device(s) to control with the ' + thisAppType + ':',
+                    'Select all device(s) to control with the sensor:',
+                    'Select all device(s) to control with the sensors:']
+        ]
+// options should be 'Start/Stop', and nothing else?
+    map['timeType'] = [
+        complete:[startType.capitalize() + ' time:'],
+        incomplete:[startType.capitalize() + ' time?',
+                    startType.capitalize() + ' time? (Select "Don\'t stop" for none)',
+                    startType.capitalize() + ' time? (Required with Start time.)']
+        ]
+// timeType options should be in time
+    map['time'] = [
+        complete:startType.capitalize() + ' time:',
+        incomplete:startType.capitalize() + ' time:'
+        ]
+    map['timeSunType'] = [
+        complete:'At, before or after ' + settings[startType + 'TimeType'] + ' ({sunrise})',
+        incomplete:'At, before or after ' + settings[startType + 'TimeType'] + ' ({sunrise})'
+        ]
+    map['timeSunOffset'] = [
+        complete:'Minutes ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ':',
+        Incomplete:'Minutes ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ':'
+    	]
+    return map
+}
+def fieldLabels(){
+    def map = [:]
+    map['timeType'] = [
+        'Schedule {startType}', 
+        'Schedule {startType}ing time'
+        ]
+    return map
+}
+
+def sectionTitles(startType = ''){
+    def map = [:]
+    def startTypeText = startType.capitalize()
+    if(startType == 'stop') startTypeText += 'p'
+    def setTime = ''
+    def timeType = ''
+    def sunType = ''
+    def offset = ''
+    if(settings[startType + 'Time']) setTime = settings[startType + 'Time']
+    if(settings[startType + 'TimeType']) timeType = settings[startType + 'TimeType']
+    if(settings[startType + 'TimeSunType']) sunType = settings[startType + 'TimeSunType']
+    if(settings[startType + 'TimeSunOffset']) offset = settings[startType + 'TimeSunOffset']
+    map['schedule'] = []
+    map['schedule'] = ['Click to set with schedule (Optional)',
+                       '<b>Always</b>',
+                       '<b>No end</b>',
+                       '<b>' + startTypeText + 'ing: At {dateTime}</b>',
+                       '<b>' + startTypeText + 'ing: At a specific time</b>',
+                       '<b>Based on ' + timeType + '</b>',
+                       '<b>' + startTypeText + 'ing: At ' + sunType + '</b>',
+                       '<b>' + startTypeText + 'ing: ' + sunType.capitalize() + ' ' + timeType + '</b>',
+                       '<b>' + startTypeText + 'ing: ' + offset + ' minutes ' + sunType + ' ' + timeType + '</b>',
+                       '<b>' + startTypeText + 'ing: ' + offset + ' minutes ' + sunType + ' ' + timeType + ' ({sunrise})</b>']
+    return map
+}
+def messages(startType = ''){
+    def map = [:]
+	map['name'] = [
+            'Name this ' + thisAppType + ' setup. Each ' + thisAppType + ' setup must have a unique name.'
+            ]
+    map['inputDevice'] = ['Select which Lutron Caseta(s) and/or Pico(s) to control. You can select multiple devices, but all should have the same number of buttons.',
+                          'If you don\'t see the device you want, make sure you have it selected in the Master app.']
+    map['outputDevice'] = ['Note the sensor routine starts with "{start}" and stops with "{stop}". It will only run if the prior instance has stopped.',
+                      'Select all device(s) to control with the sensor:',
+                           'Select all device(s) to control with the sensors:']
+    map['schedule'] = ['This will limit when this ' + thisAppType + ' is active. You can create another ' + thisAppType + ' "app" to do something else for opposite times/days.',
+                      'Stop time is before start time, which is perfectly fine, but stop time will be assumed to be the next day (i.e. the duration of this schedule will be approximately {hours} hours).',
+                      'Every schedule that starts will stop, even if the stop day falls on a day not permitted. For instance, if scheduled for only Mondays and the stop time falls on the next day, stop actions/levels will still be set.',
+                      'You can\'t have the same time to start and stop.']
+    map['timeType'] = ['Time ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ' is {hours} hours. That\'s probably wrong.',
+                      'Select whether to enter a specific time, or have start time based on sunrise and sunset for the Hubitat location. Required.']
+    map['time'] = 'Enter the time to ' + startType + ' the schedule in "hh:mm AM/PM" format. Midnight is "am", and noon is "pm". Required.'
+    map['timeSunType'] = 'Select whether scheduling starts exactly at ' + settings[startType + 'TimeType'] + ' (currently {sunrise}). To allow entering minutes prior to or after ' + settings[startType + 'TimeType'] + ', select "Before ' + settings[startType + 'TimeType'] + '" or "After ' + settings[startType + 'TimeType'] + '". Required.'
+    map['timeSunOffset'] = 'Enter the number of minutes ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ' for schedule to ' + startType + '. Required.'
+    return map
 }
 
 def displayIfModeOption(){
-    if(!controllerDevice && thisType != 'schedule') return        // Can't be settings because... Hubitat is retarded and doesn't update the settings variable with app.updateSettings
-    if(!settings['controlDevice']) return
+    if(thisAppType != 'schedule' && !inputDevice) return        // schedule has no input device
+    if(!settings['outputDevice']) return
     if(!settings['advancedSetup']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if((thisType == 'pico' || thisType == 'cube') && !checkAnyDeviceSet()) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
+    if(thisAppType in ['pico','cube'] && !checkAnyDeviceSet()) return
     if(anyErrors) return
-    if(thisType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
+    if(thisAppType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
     
     fieldName = 'ifMode'
     sectionTitle = 'Click to select with what Mode (Optional)'
@@ -1256,7 +1510,7 @@ def displayIfModeFieldComplete(fieldName){
 }
 def displayIfModeFieldIncomplete(fieldName){
     if(settings[fieldName]) return
-    displayInfo('This will limit the ' + thisDescription + ' from being active to only when Hubitat\'s Mode is as selected. You can create another ' + thisDescription + ' "app" to do something else for other Modes.')
+    displayInfo('This will limit the ' + thisAppType + ' from being active to only when Hubitat\'s Mode is as selected. If the Mode changes while the ' + thisAppType + ' is running, the ' + thisAppType + ' will inactivate. You can create another ' + thisAppType + ' "app" to do something else for other Modes.')
     fieldTitle = 'Only when the Mode is:'
     displayModeSelectField(fieldName, fieldTitle, true, false)
 }
@@ -1264,229 +1518,160 @@ def displayIfModeFieldIncomplete(fieldName){
 def displayPeopleOption(){
 // Use devices selected in Master app
 // Add check for if no presense devices
-    if(!controllerDevice && thisType != 'schedule') return        // Can't be settings because... Hubitat is retarded and doesn't update the settings variable with app.updateSettings
-    if(!settings['controlDevice']) return
+    if(thisAppType != 'schedule' && !inputDevice) return        // schedule has no input device
+    if(!settings['outputDevice']) return
     if(!settings['advancedSetup']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if((thisType == 'pico' || thisType == 'cube') && !checkAnyDeviceSet()) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
+    if(thisAppType in ['pico','cube'] && !checkAnyDeviceSet()) return
     if(anyErrors) return
-    if(thisType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
+    if(thisAppType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
 
     List peopleList1=[]
-    settings['personHome'].each{
+    settings['ifPersonHome'].each{
         peopleList1.add(it)
     }
     withPeople = peopleList1.join(', ')
  
     List peopleList2 = []
-    settings['personNotHome'].each{
+    settings['ifPersonNotHome'].each{
         peopleList2.add(it)
     }
     withoutPeople = peopleList2.join(', ')
     
     hidden = true
-    peopleError = compareDeviceLists(personHome, personNotHome)
+    peopleError = compareDeviceLists(settings['ifPersonHome'], settings['ifPersonNotHome'])
     if(peopleError) hidden = false
     
-    if(!settings['personHome'] && !settings['personNotHome']) sectionTitle = 'Click to select with people (Optional)'
-    if(settings['personHome']) sectionTitle = '<b>Only if home: ' + withPeople + '</b>'
-    if(settings['personHome'] && settings['personNotHome']) sectionTitle += '<br>'
-    if(settings['personNotHome']) sectionTitle += '<b>Only if away: ' + withoutPeople + '</b>'
+    def sectionTitle = ''
+    if(!settings['ifPersonHome'] && !settings['ifPersonNotHome']) sectionTitle = 'Click to select with people (Optional)'
+    if(settings['ifPersonHome']) sectionTitle = '<b>Only if home: ' + withPeople + '</b>'
+    if(settings['ifPersonHome'] && settings['ifPersonNotHome']) sectionTitle += '<br>'
+    if(settings['ifPersonNotHome']) sectionTitle += '<b>Only if away: ' + withoutPeople + '</b>'
 
     section(hideable: true, hidden: hidden, sectionTitle){
         if(peopleError) displayError('You can\'t include and exclude the same person.')
-        fieldName = 'personHome'
-        displayPersonHomeComplete(fieldName, 'capability.presenceSensor')
-        displayPersonHomeIncomplete(fieldName, 'capability.presenceSensor')
-        fieldName = 'personNotHome'
-        displayPersonNotHomeComplete(fieldName, 'capability.presenceSensor')
-        displayPersonNotHomeIncomplete(fieldName, 'capability.presenceSensor')
-        if(thisType == 'schedule') displayInfo('Schedules will resume/pause based on people present/away. If requirements are met at start time, any stop actions/levels will be applied.')
+        fieldName = 'ifPersonHome'
+        displayIfPersonHomeComplete(fieldName, 'capability.presenceSensor')
+        displayIfPersonHomeIncomplete(fieldName, 'capability.presenceSensor')
+        fieldName = 'ifPersonNotHome'
+        displayIfPersonNotHomeComplete(fieldName, 'capability.presenceSensor')
+        displayIfPersonNotHomeIncomplete(fieldName, 'capability.presenceSensor')
+        if(thisAppType == 'schedule') displayInfo('Schedules will resume/pause based on people present/away. If requirements are met at start time, any stop actions/levels will be applied.')
     }
 }
-def displayPersonHomeComplete(fieldName, fieldCapability){
+def displayIfPersonHomeComplete(fieldName, fieldCapability){
     if(!settings[fieldName]) return
     fieldTitle = 'Only if home:'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
-def displayPersonHomeIncomplete(fieldName, fieldCapability){
+def displayIfPersonHomeIncomplete(fieldName, fieldCapability){
     if(settings[fieldName]) return
-    if(!settings['personNotHome']) displayInfo('This will limit the ' + thisDescription + ' from being active to only when those selected are home and/or away. They can be combined (as if Person A is home AND Person B is away). You can create another ' + thisDescription + ' "app" to do something else for the opposite.')
+    if(!settings['ifPersonNotHome']) displayInfo('This will limit the ' + thisAppType + ' from being active to only when those selected are home and/or away. They can be combined (as if Person A is home AND Person B is away). You can create another ' + thisAppType + ' "app" to do something else for the opposite.')
     fieldTitle = 'Only if any of these people are home (Optional)'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
-def displayPersonNotHomeComplete(fieldName, fieldCapability){
+def displayIfPersonNotHomeComplete(fieldName, fieldCapability){
     if(!settings[fieldName]) return
     fieldTitle = 'Only if away:'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
-def displayPersonNotHomeIncomplete(fieldName, fieldCapability){
+def displayIfPersonNotHomeIncomplete(fieldName, fieldCapability){
     if(settings[fieldName]) return
     fieldTitle = 'Only if all of these people are not home (Optional)'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
 
-def validateTimes(type){
-    if(type == 'stop' && settings['timeTypeStart'] && !settings['timeTypeStop']) return false
-    if(thisType == 'schedule' && type == 'stop' && settings['timeTypeStop'] == 'none') return true
-    if(settings['timeType' + type.capitalize()] == 'time' && !settings['time' + type.capitalize()]) return false
-    if(settings['timeType' + type.capitalize()] == 'sunrise' && !settings['timeSunType' + type.capitalize()]) return false
-    if(settings['timeType' + type.capitalize()] == 'sunset' && !settings['timeSunType' + type.capitalize()]) return false
-    if(settings['timeSunType' + type.capitalize()] == 'before' && !settings['timeSunOffset' + type.capitalize()]) return false
-    if(settings['timeSunType' + type.capitalize()] == 'after' && !settings['timeSunOffset' + type.capitalize()]) return false
-    if(!validateSunriseMinutes(type)) return false
-    return true
-}
+    def checkTimeComplete(startType){
+        if(thisAppType != 'schedule' && !settings[startType + 'TimeType']) return true
+        if(thisAppType == 'schedule' && !settings[startType + 'TimeType']) return false
+        if(startType == 'stop' && settings[startType + 'TimeType'] == 'none') return true
+        if(thisAppType != 'schedule' && startType == 'start' && settings[startType + 'TimeType'] == 'none') return true
+        if(settings[startType + 'TimeType'] == 'time' && settings[startType + 'Time'] != null) return true
+        if(settings[startType + 'TimeType'] == 'time') return false
+        if(settings[startType + 'TimeType'] in ['sunrise','sunset'] && !settings[startType + 'TimeSunType']) return false
+        if(settings[startType + 'TimeType'] in ['sunrise','sunset'] && settings[startType + 'TimeSunType'] == 'at') return true
+        if(settings[startType + 'TimeSunOffset']) return true
+ 		return false
+    }
+    def checkTimeValid(startType){
+        if(!checkTimeComplete(startType)) return false
+        if(!validateSunriseMinutes(startType)) return false
+        return true
+    }
+    
+    // Returns next start time, or prior?
+    // Probably should be next, and with resume, we deal with it
+    def getBaseTime(startType){
+        if(!checkTimeComplete(startType)) return false
 
-def validateSunriseMinutes(type){
-    if(!settings['timeSunOffset' + type.capitalize()]) return true
-    // If sunrise/set offset is negative, make positive and invert before/after
-    if(settings['timeSunOffset' + type.capitalize()] < 0){
-        if(settings['timeSunType' + type.capitalize()] == 'before') {
-            app.updateSetting('timeSunType' + type.capitalize(), [type:'enum', value:'after'])
-        } else if(settings['timeSunType' + type.capitalize()] == 'after'){
-            app.updateSetting('timeSunType' + type.capitalize(), [type:'enum', value:'before'])
+        def timeType = settings[startType + 'TimeType']
+        
+        if(!timeType) return false
+        if(thisAppType != 'schedule' && startType == 'start' && timeType == 'none') return false
+        if(startType == 'stop' && timeType == 'none') return false
+        def returnValue
+        if(timeType == 'time') returnValue = timeToday(settings[startType + 'Time']).getTime()
+        if(timeType == 'sunrise') {
+            if(settings[startType + 'TimeSunType'] == 'before') returnValue = parent.getSunrise(settings[startType + 'TimeSunOffset'] * -1, app.label)
+            if(settings[startType + 'TimeSunType'] == 'after') returnValue = parent.getSunrise(settings[startType + 'TimeSunOffset'], app.label)
+            if(settings[startType + 'TimeSunType'] == 'at') returnValue = parent.getSunrise(0, app.label)
         }
-        app.updateSetting('timeSunOffset' + type.capitalize(), [type:'number', value:settings['timeSunOffset' + type.capitalize()] * -1])
+        if(timeType == 'sunset') {
+            if(settings[startType + 'TimeSunType'] == 'before') returnValue = parent.getSunset((settings[startType + 'TimeSunOffset'] * -1), app.label)
+            if(settings[startType + 'TimeSunType'] == 'after') returnValue = parent.getSunset(settings[startType + 'TimeSunOffset'], app.label)
+            if(settings[startType + 'TimeSunType'] == 'at') returnValue = parent.getSunset(0, app.label)
+        }
+        if(returnValue == null) return false
+        if(returnValue - now() < 0) returnValue += parent.CONSTDayInMilli()
+        return returnValue
     }
-    if(settings['timeSunOffset' + type.capitalize()] > 719) return false
+
+def validateSunriseMinutes(startType){
+    if(settings[startType + 'TimeType'] != 'sunrise' && settings[startType + 'TimeType'] != 'sunset') return true
+    if(!settings[startType + 'TimeSunType']) return true
+    if(!settings[startType + 'TimeSunOffset']) return true
+    // If sunrise/set offset is negative, make positive and invert before/after
+    if(settings[startType + 'TimeSunOffset'] < 0){
+        if(settings[startType + 'TimeSunType'] == 'before') {
+            app.updateSetting(startType + 'TimeSunType', [type:'enum', value:'after'])
+        } else if(settings[startType + 'TimeSunType'] == 'after'){
+            app.updateSetting(startType + 'TimeSunType', [type:'enum', value:'before'])
+        }
+        app.updateSetting(startType + 'TimeSunOffset', [type:'number', value:settings[startType + 'TimeSunOffset'] * -1])
+    }
+    if(settings[startType + 'TimeSunOffset'] > 719) return false
     return true
 }
 
-def getTimeSectionTitle(){
-    sectionTitle = ''
-    if(!settings['timeTypeStart'] && !settings['timeTypeStop']) return 'Click to set with schedule (Optional)'
-    if(settings['timeTypeStart']) sectionTitle = '<b>Starting: ' + getTimeSectionStartStopTitle('start') + '</b>'
-    if(settings['timeTypeStart'] && settings['timeTypeStop']) sectionTitle += '\n'
-    if(settings['timeTypeStop']) sectionTitle += '<b>Stopping: ' + getTimeSectionStartStopTitle('stop') + '</b>'
-    if(thisType == 'schedule' && settings['timeStart'] && settings['timeStop'] && settings['timeStart'] == settings['timeStop']) sectionTitle = '<b>Always</b>'
-    return sectionTitle
-}
-def getTimeSectionStartStopTitle(type){
-    sectionTitle = ''
-    if(type == 'stop' && settings['timeType' + type.capitalize()] == 'none') return 'No end'
-    if(settings['timeType' + type.capitalize()] == 'time') sectionTitle += 'At '
-    if(settings['timeType' + type.capitalize()] == 'time' && !settings['time' + type.capitalize()]) sectionTitle += 'specific time'
-    if(settings['timeType' + type.capitalize()] == 'time' && settings['time' + type.capitalize()]) sectionTitle += Date.parse("yyyy-MM-dd'T'HH:mm:ss", settings['time' + type.capitalize()]).format('h:mm a', location.timeZone)
-    if(settings['timeType' + type.capitalize()] == 'sunrise' || settings['timeType' + type.capitalize()] == 'sunset'){
-        if(!settings['timeSunType' + type.capitalize()]) sectionTitle += 'Based on ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] == 'at') sectionTitle += 'At ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at' && !settings['timeSunOffset' + type.capitalize()]) sectionTitle += settings['timeSunType' + type.capitalize()].capitalize() + ' ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at' && settings['timeSunOffset' + type.capitalize()]) sectionTitle += settings['timeSunOffset' + type.capitalize()] + ' minutes ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at' && settings['timeSunOffset' + type.capitalize()] && validateTimes(type)) sectionTitle += ' ' + getSunriseTime(settings['timeType' + type.capitalize()], settings['timeSunOffset' + type.capitalize()], settings['timeSunType' + type.capitalize()])
-    }
-    return sectionTitle
-}
-
-def displayTimeTypeOption(type){
-    if(type == 'stop' && (!settings['timeTypeStart'] || !validateTimes('start'))) return
-    ingText = type
-    if(type == 'stop') ingText = 'stopp'
-    
-    labelText = 'Schedule ' + type
-    if(validateTimes('start')) labelText = ''
-    if(type == 'start' && (!validateTimes('start') || !settings['timeType' + type.capitalize()])) labelText = ''
-    if(!validateTimes('start') || !settings['timeType' + type.capitalize()]) labelText = 'Schedule ' + ingText + 'ing time'
-    
-    if(labelText) displayLabel(labelText)
-
-    if(!validateSunriseMinutes(type)) displayWarning('Time ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()] + ' is ' + (Math.round(settings['timeSunOffset' + type.capitalize()] / 60)) + ' hours. That\'s probably wrong.')
-    
-    fieldName = 'timeType' + type.capitalize()
-    fieldTitle = type.capitalize() + ' time:'
-    if(!settings[fieldName]){
-        fieldTitle = type.capitalize() + ' time?'
-        if(type == 'stop' && thisType == 'schedule') fieldTitle += ' (Select "Don\'t stop" for none)'
-        if(type == 'stop' && thisType != 'schedule') fieldTitle += ' (Required with Start time.)'
-        fieldTitle = highlightText(fieldTitle)
-    }
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    fieldList = ['time':'Start at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
-    if(type == 'stop' && thisType == 'schedule') fieldList = ['none':'Don\'t stop', 'time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
-    if(type == 'stop' && thisType != 'schedule') fieldList = ['time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
-    input fieldName, 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(type), options: fieldList, submitOnChange:true
-    if(!settings['timeTypeStart']) displayInfo('Select whether to enter a specific time, or have start time based on sunrise and sunset for the Hubitat location. Required.')
-}
-
-def displayTimeOption(type){
-    if(type == 'stop' && !validateTimes('start')) return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(settings['timeType' + type.capitalize()] != 'time') return
-    if(type == 'stop' && (!settings['timeTypeStart'] || !validateTimes('start'))) return
-
-    fieldName = 'time' + type.capitalize()
-    fieldTitle = type.capitalize() + ' time:'
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    if(!settings[fieldName]) fieldTitle = highlightText(fieldTitle)
-    input fieldName, 'time', title: fieldTitle, width: getTypeOptionWidth(type), submitOnChange:true
-    // Add separate alert for if noon or midnight are actually entered
-    if(!settings[fieldName]) displayInfo('Enter the time to ' + type + ' the schedule in "hh:mm AM/PM" format. Midnight is "am", and noon is "pm". Required.')
-}
                                      
-def getTypeOptionWidth(type){
-    if(!settings['timeType' + type.capitalize()]) return 12
-    if(type == 'stop' && settings['timeType' + type.capitalize()] == 'none') return 12
-    if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at') return 4
+def getTypeOptionWidth(startType){
+    if(!settings[startType + 'TimeType']) return 12
+    if(startType == 'stop' && settings[startType + 'TimeType'] == 'none') return 12
+    if(settings[startType + 'TimeSunType'] && settings[startType + 'TimeSunType'] != 'at') return 4
     return 6
 }
 
-def displaySunriseTypeOption(type){
-    if(!settings['timeType' + type.capitalize()]) return
-    if(settings['timeType' + type.capitalize()] == 'time') return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(type == 'stop' && !validateTimes('start')) return
-    if(settings['timeType' + type.capitalize()] != 'sunrise' && settings['timeType' + type.capitalize()] != 'sunset') return
-    
-    sunTime = getSunriseAndSunset()[settings['timeType' + type.capitalize()]].format('hh:mm a')
-
-    fieldName = 'timeSunType' + type.capitalize()
-    fieldTitle = 'At, before or after ' + settings['timeType' + type.capitalize()] + ' (' + sunTime + '):'
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    if(!settings[fieldName]) fieldTitle = highlightText(fieldTitle)
-    input fieldName, 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(type), options: ['at':'At ' + settings['timeType' + type.capitalize()], 'before':'Before ' + settings['timeType' + type.capitalize()], 'after':'After ' + settings['timeType' + type.capitalize()]], submitOnChange:true
-    
-    if(!settings[fieldName]) displayInfo('Select whether scheduling starts exactly at ' + settings['timeType' + type.capitalize()] + ' (currently ' + sunTime + '). To allow entering minutes prior to or after ' + settings['timeType' + type.capitalize()] + ', select "Before ' + settings['timeType' + type.capitalize()] + '" or "After ' + settings['timeType' + type.capitalize()] + '". Required.')
-    displaySunriseOffsetOption(type)
+def getSunriseTime(startType, sunOffset = 0, sunriseType = 'at'){
+    if(startType == 'sunrise' && sunriseType == 'before' && sunOffset) return new Date(parent.getSunrise((sunOffset * -1), app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunrise' && sunriseType == 'after' && sunOffset) return new Date(parent.getSunrise(sunOffset, app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunset' && sunriseType == 'before' && sunOffset) return new Date(parent.getSunset((sunOffset * -1), app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunset' && sunriseType == 'after' && sunOffset) return new Date(parent.getSunset(sunOffset, app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunrise' && sunriseType == 'at') return new Date(parent.getSunrise(0, app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunset' && sunriseType == 'at') return new Date(parent.getSunset(0, app.label)).format('hh:mm a', location.timeZone)  
 }
 
-def getSunriseTime(type, sunOffset, sunriseType){
-    if(type == 'sunrise' && sunriseType == 'before' && sunOffset) return '(' + new Date(parent.getSunrise((sunOffset * -1), app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunrise' && sunriseType == 'after' && sunOffset) return '(' + new Date(parent.getSunrise(sunOffset, app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunset' && sunriseType == 'before' && sunOffset) return '(' + new Date(parent.getSunset((sunOffset * -1), app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunset' && sunriseType == 'after' && sunOffset) return '(' + new Date(parent.getSunset(sunOffset, app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunrise' && sunriseType == 'at') return '(' + new Date(parent.getSunrise(0, app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunset' && sunriseType == 'at') return '(' + new Date(parent.getSunset(0, app.id)).format('hh:mm a', location.timeZone) + ')'   
-}
-
-def displaySunriseOffsetOption(type){
-    if(type == 'stop' && !validateTimes('start')) return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(!settings['timeSunType' + type.capitalize()]) return
-    if(settings['timeSunType' + type.capitalize()] == 'at') return
-
-    fieldName = 'timeSunOffset' + type.capitalize()
-    timeUnits = 'minutes'
-    fieldTitle = timeUnits.capitalize() + ' ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()] + ':'
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    input fieldName, 'number', title: fieldTitle, width: getTypeOptionWidth(type), submitOnChange:true
-
-    message = 'Enter the number of ' + timeUnits + ' ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()] + ' for schedule to ' + type + '. Required.'
-    if(!settings[fieldName]) displayInfo(message)
-    if(!validateSunriseMinutes(type)) displayWarning(message)
-}
-
-def displayDaysAndDatesSection(thisType){
-    if(thisType != 'schedule' && !settings['controlDevice']) return
-    if(!settings['controlDevice']) return
-    if(!settings['timeTypeStart']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
+def displayDaysAndDatesSection(thisAppType){
+    if(thisAppType != 'schedule' && !inputDevice) return        // schedule has no input device
+    if(!settings['outputDevice']) return
+    if(!settings['startTimeType']) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
     if(!settings['advancedSetup'] && !settings['days'] && !settings['includeDates'] && !settings['excludeDates']) return
     hidden = true
     
     processDates(true)
-	message = parent.getDateProcessingErrors(app.id)
+	message = parent.getDateProcessingErrors(app.label)
     if(message) hidden = false
 
     sectionTitle = '<b>Days/Dates:'
@@ -1504,15 +1689,14 @@ def displayDaysAndDatesSection(thisType){
     section(hideable: true, hidden: hidden, sectionTitle){
         if(message) displayWarning(message)
         displayDaysOption()
-        displayIncludeDates()
-        displayExcludeDates(thisType)
+        displayDatesOptions(thisAppType)
     }
 }
 
 def displayDaysOption(){
-    if(thisType == 'schedule' && !settings['timeTypeStart']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
+    if(thisAppType == 'schedule' && !settings['startTimeType']) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
 
     fieldName = 'days'
     if(!settings['advancedSetup'] && !settings[fieldName]) return
@@ -1520,20 +1704,20 @@ def displayDaysOption(){
     if(!settings[fieldName]) fieldTitle = 'On which days (Optional; defaults to all days)?'
     options = ['Monday': 'Monday', 'Tuesday': 'Tuesday', 'Wednesday': 'Wednesday', 'Thursday': 'Thursday', 'Friday': 'Friday', 'Saturday': 'Saturday', 'Sunday': 'Sunday']
     displaySelectField(fieldName, fieldTitle, options, true, false)
-    //input fieldName, 'enum', title: fieldTitle, multiple: true, width: 12, options: ['Monday': 'Monday', 'Tuesday': 'Tuesday', 'Wednesday': 'Wednesday', 'Thursday': 'Thursday', 'Friday': 'Friday', 'Saturday': 'Saturday', 'Sunday': 'Sunday'], submitOnChange:true
 }
 
-def displayDatesOptions(thisType){
+def displayDatesOptions(thisAppType){
     displayIncludeDates()
-    displayExcludeDates(thisType)
+    displayExcludeDates(thisAppType)
 }
 
 def displayIncludeDates(){
     if(!settings['advancedSetup'] && !settings['includeDates']) return
-    displayWarning(parent.getDateProcessingErrors(app.id))
+    displayWarning(parent.getDateProcessingErrors(app.label))
     fieldName = 'includeDates'
     fieldTitle = 'Only on dates:'
-    if(thisType == 'schedule') fieldTitle = 'Dates on which to run ("include"):'
+// This needs to be actual start time, or else just 'at start
+    if(thisAppType == 'schedule') fieldTitle = 'Dates on which to run ("include") with start time type ' + settings['startTimeType'] + ':'
     fieldTitle = addFieldName(fieldTitle, fieldName)
     input fieldName, "textarea", title: fieldTitle, submitOnChange:true
 }
@@ -1586,14 +1770,14 @@ def displayModeSelectField(fieldName, fieldTitle, multiple = false, required = t
 
 def appButtonHandler(buttonValue){
       switch(buttonValue) {
-          case 'controllerButton':
+          case 'inputDeviceFilter':
           if(!state[buttonValue + 'Value']){
               state[buttonValue + 'Value'] = true
               return
           }
               state[buttonValue + 'Value'] = false
           return
-          case 'controlButton':
+          case 'outputDeviceFilter':
           if(!state[buttonValue + 'Value']){
               state[buttonValue + 'Value'] = 1
               return
@@ -1604,7 +1788,7 @@ def appButtonHandler(buttonValue){
           }
               state.remove(buttonValue + 'Value')
           return
-          case 'controllerTypeButton':        //used only by sensor app
+          case 'inputDeviceTypeFilter':        //used only by sensor app
           if(!state[buttonValue + 'Value']){
               state[buttonValue + 'Value'] = true
               return
@@ -1629,7 +1813,7 @@ def appButtonHandler(buttonValue){
 }
 
 def displayFilterButton(buttonName){
-    if(buttonName == 'controllerButton'){
+    if(buttonName == 'inputDeviceFilter'){
         if(state[buttonName + 'Value']) {
             input buttonName, 'button', title: filterYesIcon + ' Filter', width:1
         }
@@ -1638,7 +1822,7 @@ def displayFilterButton(buttonName){
         }
         return
     }
-    if(buttonName == 'controlButton'){
+    if(buttonName == 'outputDeviceFilter'){
         if(!state[buttonName + 'Value']) {
             input buttonName, 'button', title: filterSwitchIcon + ' Filter', width:1
         }
@@ -1650,7 +1834,7 @@ def displayFilterButton(buttonName){
         }
         return
     }
-    if(buttonName == 'controllerTypeButton'){
+    if(buttonName == 'inputDeviceTypeFilter'){
         if(state[buttonName + 'Value']) {
             input buttonName, 'button', title: filterYesIcon + ' Filter', width:1
         }
@@ -1690,36 +1874,13 @@ def getNextYearWithMondayChristmas(currentYear) {
     return currentYear
 }
 
-// Returns 'start' or 'stop' time (of day) in millis
-// Must be converted with getDatetimeFromTimeInMillis if compared to now()
-def getBaseStartStopDateTime(type){
-    if(type == 'stop' && !settings['timeTypeStop']) return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(type == 'start' && !settings['timeTypeStart']) return
-    if(settings['timeType' + type.capitalize()] == 'time') {
-        if(!settings['time' + type.capitalize()]) return
-        return timeToday(settings['time' + type.capitalize()]).getTime()
-    }
-    if(!settings['timeSunType' + type.capitalize()]) return
-
-    if(settings['timeType' + type.capitalize()] == 'sunrise') {
-        if(settings['timeSunType' + type.capitalize()] == 'before') return parent.getSunrise(settings['timeSunOffset' + type.capitalize()] * -1, app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'after') return parent.getSunrise(settings['timeSunOffset' + type.capitalize()], app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'at') return parent.getSunrise(0, app.id)
-    }
-    if(settings['timeType' + type.capitalize()] == 'sunset') {
-        if(settings['timeSunType' + type.capitalize()] == 'before') return parent.getSunset((settings['timeSunOffset' + type.capitalize()] * -1), app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'after') return parent.getSunset(settings['timeSunOffset' + type.capitalize()], app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'at') return parent.getSunset(0, app.id)
-    }
-}
-
 // Date map is [yyyy:[ddd, ddd, ddd......]]
 def checkIncludeDates(){
     if(!atomicState?.includeDates) return true
     currentYear = parent.getCurrentYear(location.timeZone)
     
     if(!atomicState.includeDates?."${currentYear}") processDates()        // If a new year
+    if(!atomicState?.includeDates) return true 
     
     if(atomicState.includeDates."${currentYear}".contains(new Date(now()).format('D', location.timeZone).toInteger())) return true
 }
@@ -1727,54 +1888,182 @@ def checkIncludeDates(){
 def processDates(retrieveErrors = false){
     atomicState.remove('includeDates')
     if(!settings['days'] && !settings['includeDates'] && !settings['excludeDates']) return
-    currentYear = new Date().format('yyyy', location.timeZone).toInteger()
+    currentYear = parent.getCurrentYear(location.timeZone)
     includeDatesValue = settings['includeDates']
     if(!settings['includeDates'] && (settings['days'] || settings['excludeDates'])) includeDatesValue = ''
-    dateMap = parent.processDates(includeDatesValue, settings['excludeDates'], settings['days'], retrieveErrors, app.id)
+    dateMap = parent.processDates(includeDatesValue, settings['excludeDates'], settings['days'], retrieveErrors, app.label)
     if(dateMap == null) return
     atomicState.'includeDates' = [(currentYear):dateMap]
+    setScheduleProcessDates()
 }
 
-// Not used with scheduler app
-// If time, sets persistent variables for:
-// timestampStart = time of day (no date) for start
-// timestampStop = time of day (no date) for stop
-def setTime(){
-    atomicState.remove('timestampStart')
-    atomicState.remove('timestampStop')
-    if(!settings['timeTypeStart']) return
-    if(!settings['timeTypeStop']) return
-    
-    // Not sure is resyncing timestampStart and timestampStop is neccesary if set a specific times (not sunrise/set)
-    parent.scheduleChildEvent(parent.CONSTDayInMilli(), '', 'setTime', '', app.id)    // Schedule setting time every for each day, to keep sunrise/set accurate
-    
-    timestampStart = parent.getTimeOfDayInMillis(getBaseStartStopDateTime('start'), app.id)
-    if(timestampStart == null) {		// Use null for midnight = 0
-        putLog(1753, 'error', 'Schedule error with starting time.')
+
+// Only thing really neede is:
+// 1) If schedule is not running, remove itself from Table
+// 2) Run Daily Start Schedule and let it deal with restarting a schedule
+def handleSystemBoot(){
+    initialize()
+}
+
+// Called from setScheduleTime
+// Does not let zero values trigger incremental schedules
+// Need to determine what filters zero values from  Start (+Resume) and Stop Schedule
+def checkIfIncremental(){
+    if(thisAppType != 'schedule') return
+    if(!settings['startTimeType']) return
+    if(settings['startTimeType'] == 'none') return		// Not currently possible, but if non-schedule apps get support incremental...
+    if(!settings['stopTimeType']) return
+    if(settings['stopTimeType'] == 'none')  return
+    // These below disclude zero values (with UI Settings, zeros should be ignored)
+    if(settings['startBrightnessLevel'] && settings['stopBrightnessLevel']) return true
+    if(settings['startColorTemperatureLevel'] && settings['stopColorTemperatureLevel']) return true
+    if(settings['startHueLevel'] && settings['stopHueLevel'] && settings['startHueLevel'] != settings['stopHueLevel']) return true
+    if(settings['startSaturationLevel'] && settings['stopSaturationLevel'] && settings['startSaturationLevel'] != settings['stopSaturationLevel']) return true
+    return false
+}
+
+def getEnvironmentActive(){
+    if(!atomicState.environmentActive) return
+    if(!checkIncludeDates()) return
+    return true
+}
+// Called by subscribe events
+def setEnvironmentActive(){
+    if(settings['ifMode'] && !settings['ifMode'].contains(location.mode)) {
+        atomicState.environmentActive = false
         return
     }
+    if(!parent.checkAnyPeopleHome(settings['ifPersonHome'], app.label)) {
+        atomicState.environmentActive = false
+        return
+    }
+    if(!parent.checkAllPeopleNotHome(settings['ifPersonNotHome'], app.label)) {
+        atomicState.environmentActive = false
+        return
+    }
+    atomicState.environmentActive = true
+}
 
-    timestampStop = parent.getTimeOfDayInMillis(getBaseStartStopDateTime('stop'), app.id)
+// startTime = time of day (no date) for start
+// stopTime = time of day (no date) for stop
+// stopDateTime = date and time for stop
+// startDateTime = date and time for stop
+// totalTime = duration of schedule in milliseconds
+// baseFrequency = incermental schedule frequency in milliseconds
+// continuous
+def setScheduleTime(){
+    atomicState.remove('startTime')
+    atomicState.remove('startDateTime')
+    atomicState.remove('stopTime')
+    atomicState.remove('stopDateTime')
+    atomicState.remove('totalTime')
+    atomicState.remove('continuous')
+    atomicState.remove('baseFrequency')
+    atomicState.remove('lastIncrementalActive')
+    continuous = false
 
-    if(timestampStop == 0) timestampStop += 1                         // If midnight, don't have zero to prevent false null checks.
+    ttime = [:]
+    def startTime = 0
+    ttime['start'] = [:]
+    ttime['start']['dateTime'] = getBaseTime('start')
+    if(!ttime['start']['dateTime']) return
+    ttime['start']['time'] = parent.getTimeOfDayInMillis(ttime['start']['dateTime'], app.label)
+    if(ttime['start']['time'] == 0) atomicState.startTime = ttime['start']['time'] + 1      // Avoid 0 for midnight
+    if(ttime['start']['time'] != 0) atomicState.startTime = ttime['start']['time']
+    if(thisAppType == 'schedule') atomicState.startDateTime = ttime['start']['dateTime']
+
+    if(thisAppType != 'schedule'){
+        unschedule('refreshScheduleTime')
+        // 2:30am
+        setScheduleEvent('', java.time.LocalDate.now(location.timeZone.toZoneId()).plusDays(1).atStartOfDay(location.timeZone.toZoneId()).plusHours(2).plusMinutes(30).toInstant().toEpochMilli(), 'refreshScheduleTime', '', true)    // Schedule setting time every for each day at 2:30am, to keep sunrise/set accurate (should randomize time)
+    }
+
+    if(!settings['stopTimeType']) return
+
+    ttime['stop'] = [:]
+    ttime['stop']['dateTime'] = getBaseTime('stop')
+    ttime['stop']['time'] = parent.getTimeOfDayInMillis(ttime['stop']['dateTime'], app.label)
+    //if(thisAppType == 'schedule' && ttime['stop']['time'] && ttime['start']['time'] > ttime['stop']['time']) ttime['stop']['time'] += parent.CONSTDayInMilli()     // Might should make this a Do Until
+
+    if(ttime['stop']['time'] == 0) atomicState.stopTime = ttime['stop']['time'] + 1      // Avoid 0 for midnight
+    if(ttime['stop']['time'] != 0) atomicState.stopTime = ttime['stop']['time']
+
+    if(thisAppType == 'schedule'){
+        if(checkIfIncremental()) continuous = true
+        atomicState.continuous = continuous
+    }
+
+    if(thisAppType == 'schedule') atomicState.stopDateTime = ttime['stop']['dateTime']
     
-    atomicState.timestampStart = timestampStart
+    if(!continuous) return        // This also returns for not schedule apps (pico, etc)
     
-    if(!timestampStop) return
-    atomicState.timestampStop = timestampStop
+    ttime['total'] = ttime['stop']['time'] - ttime['start']['time']
+    if(ttime['total'] < 2) ttime['total'] += parent.CONSTDayInMilli()
+    
+    def minimumFrequency = parent.CONSTScheduleMinimumActiveFrequencyMilli()
+    baseFrequency = Math.round(ttime['total'] / parent.CONSTScheduleMaximumIncrements())
+    if(baseFrequency < minimumFrequency) baseFrequency = minimumFrequency
+    atomicState.baseFrequency = baseFrequency
+    
+    if(ttime['total']) atomicState.totalTime = ttime['total']
+}
+
+def getScheduleTime() {
+    ttime = [:]
+    ttime['start'] = ['time': atomicState.startTime,
+            'dateTime': atomicState.startDateTime]
+    ttime['stop'] = ['time': atomicState.stopTime,
+            'dateTime': atomicState.stopDateTime]
+    ttime['total'] = atomicState.totalTime
+    continuous = atomicState.continuous
+    baseFrequency = atomicState.baseFrequency
+    if(continuous && atomicState.incrementalRuns == null) atomicState.incrementalRuns = 0
+    if(continuous && atomicState.incrementalChanges == null) atomicState.incrementalChanges = 0
+    incrementalChanges = atomicState.incrementalChanges
+    incrementalRuns = atomicState.incrementalRuns
+    if(thisAppType == 'schedule' && atomicState.lastIncrementalActive == null) atomicState.lastIncrementalActive = true
+    lastIncrementalActive = atomicState.lastIncrementalActive
 }
 
 def setScheduleProcessDates(){
+    unschedule('processDates')
     if(!settings['includeDates'] && !settings['excludeDates'] && !settings['days']) return
+    //test with 2:30am java.time.LocalDate.now(location.timeZone.toZoneId()).plusDays(1).atStartOfDay(location.timeZone.toZoneId()).plusHours(2).plusMinutes(30).toInstant().toEpochMilli() 
     nextYearTimestamp = java.time.Year.now().plusYears(1).atDay(1).atStartOfDay(location.timeZone.toZoneId()).toInstant().toEpochMilli() + 1
-    parent.scheduleChildEvent('', nextYearTimestamp, 'processDates', '', app.id)
-    putLog(1771, 'trace', 'Scheduled updating days, include dates and/or exclude dates for next year: ' + nextYearTimestamp)
+    setScheduleEvent('', nextYearTimestamp, 'processDates', '', true)
+    putLog(2034, 'trace', 'Scheduled updating days, include dates and/or exclude dates for next year: ' + nextYearTimestamp)
 }
 
-// Called from parent.scheduleChildEvent
-def setScheduleFromParent(timeMillis, scheduleFunction, scheduleParameters = null){
-    if(!scheduleParameters) scheduleParameters = [:]
-    runInMillis(timeMillis, scheduleFunction, scheduleParameters)
+// This needs to be removed and put in "common" functions
+// parent call and call back to child is too much to do just this 
+def setScheduleEvent(timeMillis = 0, timeValue = '', functionName, parameters, overwrite = false){
+    // noPerformDisableCheck is reversed, so that null does not equal False
+    // true = not check, False = check
+    if(!timeMillis && !timeValue) {
+        putLog(2043, 'error', 'Failed to set schedule for ' + functionName + '.)')
+        return
+    }
+    if(!parameters) parameters = ''
+    if(timeMillis && timeMillis < 0) {
+        putLog(2048, 'warn', 'setScheduleEvent given negative timeMillis (' + functionName + ' timeMillis = ' + timeMillis + ')')
+        return
+    }
+
+    def currentTimeMillis = ''
+    def targetTimeMillis = ''
+    def parametersMap = [:]
+
+    if(timeValue) {
+        currentTimeMillis = now()
+        targetTimeMillis = new Date(timeValue).time
+        timeMillis = targetTimeMillis - currentTimeMillis
+        if(timeMillis < 0) timeMillis += parent.CONSTDayInMilli()
+    }
+
+    if(parameters) parametersMap = ['data':parameters]
+    parametersMap['overwrite'] = overwrite
+
+    runInMillis(timeMillis, functionName, parametersMap)
 }
 
 def getDeviceName(singleDevice){
@@ -1785,26 +2074,24 @@ def getDeviceName(singleDevice){
 
 def performToggle(singleDevice, action){
     if(action != 'on' && action != 'off' && action != 'toggle') return
-    if(action != 'toggle') return action
-    if(parent.checkIsOn(singleDevice, app.id)) return 'off'
+    if(action == 'on') return action
+    if(action == 'off') return action
+    if(parent.checkIsOn(singleDevice, app.label)) return 'off'
     return 'on'
 }
 
-def displayExcludeDates(appType){
+def displayExcludeDates(thisAppType){
     fieldName = 'excludeDates'
     if(!settings['advancedSetup'] && !settings[fieldName]) return
     fieldTitle = 'Not on dates:'
-    if(appType == 'schedule') fieldTitle = 'Dates on which to <u>not</u> run ("exclude"):'
+    if(thisAppType == 'schedule') fieldTitle = 'Dates on which to <u>not</u> run ("exclude"):'
     fieldTitle = addFieldName(fieldTitle, fieldName)
     input fieldName, "textarea", title: fieldTitle, submitOnChange:true
-    deviceText = 'the device'
-    if(thisType == 'schedule' && settings['controlDevice'].size() > 1) deviceText = 'the devices'
-    if(thisType != 'schedule' && settings['controlDevice'].size() > 1) deviceText = 'the devices'
     
     currentYear = parent.getCurrentYear(location.timeZone)
     christmasMondayYear = getNextYearWithMondayChristmas(currentYear)
-    infoTip = 'Enter which date(s) to allow or restrict this ' + thisDescription + ' routine. "Only on dates" are when this ' + thisDescription + ' will work. \
-"Not on" dates are when this ' + thisDescription + ' will not apply. Rules:\n\
+    infoTip = 'Enter which date(s) to allow or restrict this ' + thisAppType + ' routine. "Only on dates" are when this ' + thisAppType + ' will work. \
+"Not on" dates are when this ' + thisAppType + ' will not apply. Rules:\n\
 	• Year is optional, but would only apply to that <i>one day</i>. If no year is entered, it will repeat annually. \
 <i>Example: "12/25/' + (currentYear - 1) + '" will never occur in the future, because that\'s how time works.</i>\n\
 	• Use month/day ("mm/dd") format, or day.month ("dd.mm"). You can also use Julian days of the year as a 3-digit number ("ddd"). \
@@ -1812,21 +2099,42 @@ def displayExcludeDates(appType){
 	• Separate multiple dates with a comma (or semicolon). \
 <i>Example: "12/25, 1/1" is Christmas and New Year\'s Day.</i>\n\
 	• Use a hyphen to indicate a range of dates. \
-<i>Example: "12/25-1/6" are the 12 days of Christmas.</i>\n\
+<i>Example: "12/25-1/5" are the 12 days of Christmas.</i>\n\
     	• The "days" options above will restrict include the dates. \
 <i>Example: Selecting Monday and entering "12/25" as an "only on" date would only allow activation on 12/25/' + christmasMondayYear + ', 12/25/' + getNextYearWithMondayChristmas((christmasMondayYear + 1)) + ', etc. when Christmas is on a Monday.</i>\n\
 	• You can mix and match formats (even tho you probably shouldn\'t), and individual dates with ranges. And the order doesn\'t matter. \
-<i>Example: "001, 31.10, 12/25/' + (currentYear.toString().substring(2)) + '-12/31/' + (currentYear) + '" is every Halloween, Christmas to New Years\' Eve of ' + (currentYear) + ', and every New Years\' Day.</i>\n\
+<i>Example: "001, 31.10, 12/25/' + currentYear.toString().substring(2) + '-12/31/' + currentYear + '" is every Halloween, Christmas to New Years\' Eve of ' + currentYear + ', and every New Years\' Day.</i>\n\
 	• If a date falls within both "only on" and "not on", it will be treated as "not on".</i>'
 
     displayInfo(infoTip)
 }
 
+def checkLog(type){
+    logLevel = getLogLevel()
+    if(!logLevel) return
+    switch(type) {
+        case 'error':
+        return true
+        case 'warn':
+        if(logLevel > 1) return true
+        break
+        case 'info':
+        if(logLevel > 2) return true
+        break
+        case 'trace':
+        if(logLevel > 3) return true
+        break
+        case 'debug':
+        if(logLevel > 4 ) return true
+        break
+    }
+    return false
+}
+
 //lineNumber should be a number, but can be text
 //message is the log message, and is not required
 //type is the log type: error, warn, info, debug, or trace, not required; defaults to trace
-def putLog(lineNumber, type = 'trace', message = null){
-    appId = app.id
-
-    return parent.putLog(lineNumber, type, message, app.id, 'True')
+def putLog(lineNumber, type = 'debug', message = null){
+    if(!checkLog(type)) return
+    return parent.putLog(lineNumber, type, message, app.label, getLogLevel(), true)
 }
