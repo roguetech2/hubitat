@@ -11,28 +11,30 @@
 *  implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
 *  <http://www.gnu.org/licenses/> for more details.
 *
-*  Name: Master - MagicCube
-*  Source: https://github.com/roguetech2/hubitat/edit/master/Master%20-%20MagicCube.groovy
-*  Version: 0.4.2.20
-* 
+*  Name: Master - Pico
+*  Source: https://github.com/roguetech2/hubitat/edit/master/Master%20-%20Pico.groovy
+*  Version: 0.6.3.1
+*
 ***********************************************************************************************************************/
 
-// TO-DO: Allow actions per side (rather than flip90 or flip180)
+// To-do: Change "Push" to pushed, and "Hold" to held
+// To-do: Add double-push
+// To-do: Add Held + Released ?
+// To-do: Add locks (and change device type selection to multi)
 // TO-DO: Allow selecting rooms??
 // TO-DO: Add support for Hubitat Package Manager? https://community.hubitat.com/t/beta-hubitat-package-manager/38016
-// added parent.storeCubeSide(singleDevice, buttonNumber, app.id)
+
 definition(
-    name: 'Master - MagicCube',
+    name: 'Master - Pico',
     namespace: 'master',
     author: 'roguetech',
-    description: 'MagicCubes',
+    description: 'Pico and Caseta switches',
     parent: 'master:Master',
     category: 'Convenience',
-    importUrl: 'https://raw.githubusercontent.com/roguetech2/hubitat/master/Master%20-%20MagicCube.groovy',
+    importUrl: 'https://raw.githubusercontent.com/roguetech2/hubitat/master/Master%20-%20Pico.groovy',
     iconUrl: 'http://cdn.device-icons.smartthings.com/Lighting/light13-icn@2x.png',
     iconX2Url: 'http://cdn.device-icons.smartthings.com/Lighting/light13-icn@2x.png'
 )
-
 // logLevel sets number of log messages
 // 0 for none
 // 1 for errors only
@@ -41,43 +43,62 @@ definition(
 // 4 for trace + info + errors + warnings
 // 5 for debug + trace + info + errors + warnings
 def getLogLevel(){
-    return 2
+    return 3
 }
 
 preferences {
     if(!settings) settings = [:]
+
+    thisAppType = 'pico'
+    thisDescription = 'Pico'        // Used with schedule, people, ifMode
+    thisDescriptionPlural = 'Picos'
+
+    numberOfButtons = getButtonNumbers()
+    showButtons = getShowButtons()
     buttonMap = buildButtonMap()
-    actionMap = buildActionMap('cube')
+    actionMap = buildActionMap(thisAppType)
     resetDevices()
+
+    ttime = [:]		//Complete is all fields entered, valid is complete with all fields valid, time is actual time
+    ttime['start'] = [:]
+    ttime['stop'] = [:]
+    ttime['start']['valid'] = checkTimeValid('start')
+    ttime['start']['dateTime'] = getBaseTime('start')
+    ttime['stop']['valid'] = checkTimeValid('stop')
+    ttime['stop']['dateTime'] = getBaseTime('stop')
+
     anyErrors = checkAnyErrors()
     install = formComplete()
-    thisType = 'cube'
-    thisDescription = 'MagicCube'        // Used with schedule, people, ifMode
     
-    page(name: 'setup', install: install, uninstall: true) {
+    page(name: 'setup', install: install, uninstall: true){
         if(!app.label){
             section(){
                 displayNameOption()
             }
         }
+      
         if(app.label){
             setUILinks()
+            // Sometimes UI doesn refresh with controller
+            // getDeviceList and controllerOptionProcessParentDeviceList should be called after resetDevices, but
+            // Hubitat is a stupid piece of shit that arbitrarily does not allow calling parent prior to page.
             allDeviceOptions = parent.getDeviceList()
-            controllerDeviceOptions = controllerOptionProcessParentDeviceList('pushableButton')
-            if(allDeviceOptions && !controllerDeviceOptions) {
+            inputDeviceOptions = inputDeviceOptionProcessParentDeviceList('pushableButton')
+            
+            if(allDeviceOptions && !inputDeviceOptions) {
                 section(){
-                    displayError('You don\'t have any MagicCube devices selected in the Master app. Update the device selection in the Master app to include MagicCube(s).')
-                    displayInfo('MagicCube devices are identified by having a "sideUp" setting. If you have a MagicCube installed, check the device status page under "Current States" (right side). If there is no "sideUp" value, and it\'s a new MagicCube, try flipping it (then refresh this page). Otherwise, check to make sure the driver is "Aqara Cube T1 Pro".') 
+                    displayError('You don\'t have any Caseta or Pico devices selected in the Master app. Update the device selection in the Master app to include Caseta(s)/Pico(s).')
+                    displayInfo('Caseta/Pico devices are identified by having a "pushableButton" setting, and 2, 4 or 5 buttons. If you have a Caseta/Picos installed, check the device status page.') 
                 }
             }
-            
             section(){
                 displayNameOption()
-                displayControllerOption()
+                displayInputDeviceOption()
                 displayAdvancedOption()
-                displayControlDeviceOption()
+                displayOutputDeviceOption()
                 displayCustomActionsOption()
             }
+            displayAutoMappingMessage()
             displayDefineActions()
             displayCustomizeActionsAndDevices()
             displayDimmingProgressionOption()
@@ -90,16 +111,38 @@ preferences {
 
 def formComplete(){
     if(!app.label) return false
-    if(!settings['controllerDevice']) return false
-    if(!controlDevice) return false
+    if(!inputDevice) return false
+    if(!numberOfButtons) return false
+    if(!outputDevice) return false
     if(!checkAnyDeviceSet()) return false
-    if(timeTypeStart == 'time' && !timeStart) return false
-    if(timeTypeStop == 'time' && !timeStop) return false
-    if((timeTypeStart == 'sunrise' || timeTypeStart == 'sunset') && !timeSunTypeStart) return false
-    if((timeTypeStop == 'sunrise' || timeTypeStop == 'sunset') && !timeSunTypeStop) return false
-    if((timeSunTypeStart == 'before' || timeSunTypeStart == 'after') && !timeSunOffsetStart) return false
-    if((timeSunTypeStop == 'before' || timeSunTypeStop == 'after') && !timeSunOffsetStop) return false
+
+    if(!ttime['start']['valid']) return false
+    if(!ttime['stop']['valid']) return false
+
+    if(!validateColor()) return false
+
+    if(compareDeviceLists(settings['ifPersonHome'], settings['ifPersonNotHome'])) return false
+
+    if(!validateDimmingSteps(settings['pushDimmingProgressionSteps'])) return false
+    if(!validateDimmingSteps(settings['heldDimmingProgressionSteps'])) return false
+
+    // Need to validate device conflicts (turning on and off same device)
     if(anyErrors) return false
+    return true
+}
+
+def validateColor(){
+    if(!getParent()) return true
+    if(!parent.validateHue(settings['startHueLevel'])) return false
+    if(!parent.validateHue(settings['stopHueLevel'])) return false
+    if(!parent.validateSaturation(settings['startSaturationLevel'])) return false
+    if(!parent.validateSaturation(settings['stopSaturationLevel'])) return false
+    return true
+}
+def validateDimmingSteps(value){
+    if(!value) return true
+    if(value < 2) return false
+    if(value > 50) return false
     return true
 }
 
@@ -111,39 +154,46 @@ def checkAnyErrors(){
         fieldOptions[it.'action'] = it.'actionText'
     }
     for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-        if(!checkIfShowButton(buttonNumber)) continue
+        if(!showButtons.contains(buttonNumber)) continue
         
-        for(int actionMapItem = 0; actionMapItem < actionMap.size(); actionMapItem++){
+        actionMap.each{actionMapItem->
         //actionMap.any{it->
-            anyErrors = displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, actionMap[actionMapItem].'action')
-            if(anyErrors) break
+            if(!anyErrors) anyErrors = displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, actionMapItem.'action', 'push')
+            if(!anyErrors) anyErrors = displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, actionMapItem.'action', 'hold')
         }
         if(anyErrors) break
     }
     return anyErrors
 }
 
-def controllerOptionProcessParentDeviceListMatch(singleDevice){
-            if(singleDevice.hasAttribute('sideUp')) return true
+def inputDeviceOptionProcessParentDeviceListMatch(singleDevice){
+    if(!singleDevice.currentValue('numberOfButtons')) return false
+    if(singleDevice.currentValue('numberOfButtons') == 2) return true
+    if(singleDevice.currentValue('numberOfButtons') == 4) return true
+    if(singleDevice.currentValue('numberOfButtons') == 5) return true
 }
 
-
 def displayCustomActionsOption(){
-    if(!settings['controllerDevice']) return
-    if(!settings['controlDevice']) return
-    if(anyErrors) return
-    fieldName = 'customActionsSetup'
-    options = ['actions':'Assign action and devices to each button','actionsAndDevices':'Customize actions and devices for each button']
-    if(settings['controlDevice'].size() == 1 && settings[fieldName] != 'actionsAndDevices') {
-        app.updateSetting('customActionsSetup', [type: 'enum', value: 'actions'])
+    if(!settings['inputDevice']) return
+    if(!settings['outputDevice']) return
+    if(!numberOfButtons) {
+        if(!state.hubitatBug) displayWarning('Please refresh the page. It failed to auto-refresh due to a known bug in Hubitat.')
+        if(state.hubitatBug) displayWarning('Turns out, something is wrong with ' + settings['inputDevice'] + '.')
+        state.hubitatBug = true
         return
     }
+    state.remove('hubitatBug')
+    if(anyErrors) return
+    fieldName = 'customActionsSetup'
+    options = ['automap':'Automap actions','actions':'Assign action and devices to each button','actionsAndDevices':'Customize actions and devices for each button']
+    if(settings['outputDevice'].size() == 1 && settings[fieldName] != 'actionsAndDevices') options = ['automap':'Automap actions','actions':'Assign action and devices to each button']
     displayCustomActionsOptionComplete(fieldName, options)
     displayCustomActionsOptionIncomplete(fieldName, options)
     devicesText = 'device'
-    if(settings['controlDevice'].size() > 1) devicesText = 'devices'
-    if(settings['customActionsSetup'] == 'actions' && settings['controlDevice'].size() == 1) displayInfo('This option allows setting what each button does.')
-    if(settings['customActionsSetup'] == 'actions' && settings['controlDevice'].size() > 1) displayInfo('This option allows setting what each button does, then assign ' + devicesText + ' to it.')
+    if(settings['outputDevice'].size() > 1) devicesText = 'devices'
+    if(settings['customActionsSetup'] == 'automap') displayInfo('This option will automap what each button does (click "Automapped buttons" below for details), and will be applied to the ' + devicesText + ' selected.')
+    if(settings['customActionsSetup'] == 'actions' && settings['outputDevice'].size() == 1) displayInfo('This option allows setting what each button does.')
+    if(settings['customActionsSetup'] == 'actions' && settings['outputDevice'].size() > 1) displayInfo('This option allows setting what each button does, then assign ' + devicesText + ' to it.')
     if(settings['customActionsSetup'] == 'actionsAndDevices') displayInfo('This option allows setting what each button does, and which devices for each button/action.')
 }
 def displayCustomActionsOptionComplete(fieldName, options){
@@ -157,13 +207,48 @@ def displayCustomActionsOptionIncomplete(fieldName, options){
     displaySelectField(fieldName, fieldTitle, options, false, true)
 }
 
+def displayAutoMappingMessage(){
+    if(!settings['inputDevice']) return
+    if(!numberOfButtons) return
+    if(settings['customActionsSetup'] != 'automap') return
+    if(!settings['outputDevice']) return
+    
+    sectionTitle = '<b>Automapped buttons</b>'
+    if(setHold) sectionTitle = '<b>Automapped buttons for Push and Hold</b>'
+    
+    section(hideable: true, hidden: true, sectionTitle + expandText) {
+        pushAutoMappingText = ''
+        holdAutoMappingText = ''
+        displayInfo('To change these, select "Assign actions to each button" as Selection Type.')
+
+        for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++) {
+            if(!showButtons.contains(buttonNumber)) continue
+
+            actionMapItem = getActionFromButtonNumber(buttonNumber)
+            if(buttonNumber != 1) pushAutoMappingText += '<br>'
+// Need to add devices on initialize
+            //app.updateSetting('button_' + buttonNumber + '_push',['type':'text','value':actionMapItem['action']])        // Set the button; uses stupid Hubitat way to access the settings dictionary
+            if(!setHold) pushAutoMappingText += ' ' + buttonMap[buttonNumber - 1]['fullName'].capitalize() + ' &nbsp; :: &nbsp; ' + actionMapItem['descriptionActive']
+            if(setHold) {
+                pushAutoMappingText += ' Push ' + buttonMap[buttonNumber - 1]['fullName'].capitalize() + ' &nbsp; :: &nbsp; ' + actionMapItem['descriptionActive']
+                if(buttonNumber != 1) holdAutoMappingText += '<br>'
+                holdAutoMappingText += ' Long pushing ' + buttonMap[buttonNumber - 1]['fullName'].capitalize() + ' &nbsp; :: &nbsp; ' + actionMapItem['descriptionActive']
+            }
+        }
+        paragraph '<div style="background-color:GhostWhite">' + pushAutoMappingText + '</div><p><div style="background-color:GhostWhite">' + holdAutoMappingText + '</div>'
+        displaySetHoldOption()
+        if(!settings['advancedSetup']) displayInfo('Select Advanced Setup for more options.')
+    }
+}
+
 def displayDefineActions(){
     if(settings['customActionsSetup'] != 'actions') return
-    if(!settings['controllerDevice']) return
-    if(!settings['controlDevice']) return
-    section(hideable: true, hidden: false, 'Button actions: ' + getDefineActionsSectionTitle()) {
-        if(settings['controlDevice'].size() > 1){
-            warningValue = getDefineActionsWarningValue()
+    if(!settings['inputDevice']) return
+    if(!settings['outputDevice']) return
+    if(!numberOfButtons) return
+    section(hideable: true, hidden: false, 'Button actions: ' + getDefineActionsSectionTitle('push')) {
+        if(settings['outputDevice'].size() > 1){
+            warningValue = getDefineActionsWarningValue('push')
             if(warningValue) displayWarning('Select the device(s) for ' + warningValue + '.')
             if(!checkAnyDeviceSet()) {
                 if(!warningValue) {
@@ -173,34 +258,46 @@ def displayDefineActions(){
             }
         }
         for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-            if(!checkIfShowButton(buttonNumber)) continue
-            if(!settings['button_' + buttonNumber]) continue
-            if(settings['button_' + buttonNumber] != 'setColor' && settings['button_' + buttonNumber] != 'cycleColor') {
-                app.removeSetting('button_' + buttonNumber + '_color')
-                app.removeSetting('button_' + buttonNumber + '_colorCount')
+            if(!showButtons.contains(buttonNumber)) continue
+            if(!settings['button_' + buttonNumber + '_push']) continue
+            if(settings['button_' + buttonNumber + '_push'] != 'color' && settings['button_' + buttonNumber + '_push'] != 'cycleColor') {
+                app.removeSetting('button_' + buttonNumber + '_push_color')
+                app.removeSetting('button_' + buttonNumber + '_push_cycleColor_count')
                 continue
             }
-            if(settings['button_' + buttonNumber] == 'setColor' && !settings['button_' + buttonNumber + '_color']) infoText = 'Use the color picker to select what color. Note that the brightness value will not be used, only hue and saturation. (Default red.)'
-            if(settings['button_' + buttonNumber] == 'cycleColor' && !settings['button_' + buttonNumber + '_colorCount']) infoText = 'Enter the number of colors to cycle through (default is 6 for primary and secondary colors). Note that saturation will be 100%, and brightness based on defaults.'
+            if(settings['button_' + buttonNumber + '_push'] == 'color' && !settings['button_' + buttonNumber + '_push_color_code']) infoText = 'Use the color picker to select what color. Note that the brightness value will not be used, only hue and saturation. (Default red.)'
+            if(settings['button_' + buttonNumber + '_push'] == 'cycleColor' && !settings['button_' + buttonNumber + '_push_cycleColor_count']) infoText = 'Enter the number of colors to cycle through (default is 6 for primary and secondary colors). Note that saturation will be 100%, and brightness based on defaults.'
             if(infoText){
                 displayInfo(infoText)
                 break
             }
         }
         for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-            if(!checkIfShowButton(buttonNumber)) continue
-            displayDefineActionsButton(buttonNumber)
+            if(!showButtons.contains(buttonNumber)) continue
+            displayDefineActionsButton(buttonNumber,'push')
         }
+        if(!setHold) displaySetHoldOption()
         if(!settings['advancedSetup']) displayInfo('Select Advanced Setup for more options.')
     }
+    if(setHold){
+        section(hideable: true, hidden: false, getDefineActionsSectionTitle('hold')) {
+            for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
+                if(!showButtons.contains(buttonNumber)) continue
+                displayDefineActionsButton(buttonNumber, 'hold')
+            }
+            displaySetHoldOption()
+            if(!settings['advancedSetup']) displayInfo('Select Advanced Setup for more options.')
+        }
+    }
 }
-def getDefineActionsWarningValue(){
-    returnValue = ''
+def getDefineActionsWarningValue(pushType){
+    def returnValue
     for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
+        if(!showButtons.contains(buttonNumber)) continue
         if(returnValue) continue
-        if(settings['button_' + buttonNumber] && !settings['button_' + buttonNumber + '_' + settings['button_' + buttonNumber]]){
+        if(settings['button_' + buttonNumber + '_' + pushType] && !settings['button_' + buttonNumber + '_' + pushType + '_' + settings['button_' + buttonNumber + '_' + pushType]]){
             actionMap.find{it->
-                if(it.'action' == settings['button_' + buttonNumber]){
+                if(it.'action' == settings['button_' + buttonNumber + '_' + pushType]){
                     returnValue = it.'description'
                 }
             }
@@ -208,53 +305,56 @@ def getDefineActionsWarningValue(){
     }
     return returnValue
 }
-def getDefineActionsSectionTitle(){
+def getDefineActionsSectionTitle(pushType){
     sectionTitle = ''
     for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-        if(!checkIfShowButton(buttonNumber)) continue
-        if(!settings['button_' + buttonNumber]) continue
+        if(!showButtons.contains(buttonNumber)) continue
+        if(!settings['button_' + buttonNumber + '_' + pushType]) continue
         if(sectionTitle) sectionTitle += '\n'
-        //sectionTitle += buttonMap[i]['fullName'] + ': ' + getActionFromButtonNumber(i)['descriptionActive'] + ''
         actionMap.find{it->
-            if(it.'action' == settings['button_' + buttonNumber]) actionText = it.'descriptionActive'
+            if(it.'action' == settings['button_' + buttonNumber + '_' + pushType]) buttonActionDescription = it.'descriptionActive'
         }
-        sectionDevice = settings['button_' + buttonNumber]
-        if(settings['controlDevice'].size() > 1) sectionDevice = settings['button_' + buttonNumber + '_' + settings['button_' + buttonNumber]]
-        sectionTitle += buttonMap[buttonNumber - 1]['fullName'].capitalize() + ': ' + actionText.capitalize() + ' ' + sectionDevice
+        sectionTitle += buttonMap[buttonNumber - 1]['fullName'].capitalize() + ': ' + buttonActionDescription + ''
     }
+    pushText = 'pushing'
+    if(pushType == 'hold') pushText = 'pushing and holding'
+    if(sectionTitle && setHold) sectionTitle = 'When ' + pushText + ':' + '\n\n' + sectionTitle + '\n' + expandText + ''
     if(!sectionTitle) sectionTitle = 'Select device(s) for each/any action:' + expandText
     return sectionTitle
 }
-def displayDefineActionsButton(buttonNumber){
-    fieldName = 'button_' + buttonNumber
+def displayDefineActionsButton(buttonNumber, pushType){
+    fieldName = 'button_' + buttonNumber + '_' + pushType
     fieldTitle = buttonMap[buttonNumber - 1]['fullName'].capitalize() + ' action:'
-    fieldOptions = setActionsPerButton(buttonNumber, settings[fieldName], true)
+    fieldOptions = setActionsPerButton(buttonNumber, pushType, settings[fieldName], true)
     width = 12
-    if(settings[fieldName] && settings[fieldName] == 'setBrightness') width = 11
-    if(settings[fieldName] && settings[fieldName] == 'setTemp') width = 11
-    if(settings[fieldName] && settings[fieldName] == 'setColor') width = 11
+    if(settings[fieldName] && settings[fieldName] == 'brightness') width = 11
+    if(settings[fieldName] && settings[fieldName] == 'colorTemperature') width = 11
+    if(settings[fieldName] && settings[fieldName] == 'color') width = 11
     if(settings[fieldName] && settings[fieldName] == 'cycleColor') width = 11
-    displaySelectField(fieldName, fieldTitle, fieldOptions, false, false, '', width)
-    displaysetBrightnessOption(buttonNumber, 'setBrightness')
-    displaySetTempOption(buttonNumber, 'setTemp')
-    displaySetColorOption(buttonNumber, 'setColor')
-    displayCycleColorOption(buttonNumber, 'cycleColor')
-    displayDefineActionsDevice(buttonNumber, fieldOptions) 
+    displaySelectField(fieldName, fieldTitle, fieldOptions, false, false,'', width)
+    displayBrightnessOption(buttonNumber,'brightness', pushType)
+    displayColorTemperatureOption(buttonNumber,'colorTemperature', pushType)
+    displayColorOption(buttonNumber,'color', pushType)
+    displayCycleColorOption(buttonNumber,'cycleColor', pushType)
+    displayDefineActionsDevice(buttonNumber, fieldOptions, pushType) 
 }
-def displayDefineActionsDevice(buttonNumber, fieldOptions){
-    buttonAction = settings['button_' + buttonNumber]
+def displayDefineActionsDevice(buttonNumber, fieldOptions, pushType){
+    buttonAction = settings['button_' + buttonNumber + '_' + pushType]
     if(!buttonAction) return
-    if(!settings['controlDevice']) return
     actionMap.find{it->
         if(it.'action' == buttonAction) fieldText = it.'description'
     }
-    if(settings['controlDevice'].size() == 1) return
-    fieldName = 'buttonId_' + buttonNumber + '_' + buttonAction
+    if(settings['outputDevice'].size() == 1) {
+        app.updateSetting('button_' + buttonNumber + '_' + pushType + '_' + buttonAction,['type':'capability.switch','value':settings['outputDevice']])        // Set the button; uses stupid Hubitat way to access the settings dictionary
+        return
+    }
+    fieldName = 'buttonId_' + buttonNumber + '_' + pushType + '_' + buttonAction
     fieldTitle = ' '
     if(!settings[fieldName]) fieldTitle = 'Device to ' + fieldText + ':'
     deviceOptions = [:]
-    settings['controlDevice'].each{it->
-        deviceOptions[it.'id'] = it.'label'
+    
+    settings['outputDevice'].each{it->
+        deviceOptions[it.'id'] = getDeviceName(it)
     }
     newVar = []
 
@@ -263,284 +363,382 @@ def displayDefineActionsDevice(buttonNumber, fieldOptions){
 
 def displayCustomizeActionsAndDevices(){
     if(settings['customActionsSetup'] != 'actionsAndDevices') return
-    if(!settings['controlDevice']) return
-    if(!settings['controllerDevice']) return
+    if(!settings['outputDevice']) return
+    if(!settings['inputDevice']) return
+    if(!numberOfButtons) return
     
-    displayCustomizeActionsAndDevicesSections()
-}
+    displayCustomizeActionsAndDevicesSections('push')
+    displayCustomizeActionsAndDevicesSections('hold')
 
-def displayCustomizeActionsAndDevicesSections() {
+    section(){
+        displaySetHoldOption()
+    }
+}
+def displayCustomizeActionsAndDevicesSections(pushType) {
+    if(pushType == 'hold' && !setHold) return
     def setErrors = ''
 
+    if(setHold){
+        section(){
+            if(pushType == 'push') paragraph('<b>Push:</b>')
+            if(pushType == 'hold') paragraph('<b>Push and hold:</b>')
+        }
+    }
     for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
+        if(!showButtons.contains(buttonNumber)) continue
         sectionLabel = ''
-        if(!checkIfShowButton(buttonNumber)) continue
-        fieldOptions = setActionsPerButton(buttonNumber)
+        fieldOptions = setActionsPerButton(buttonNumber, pushType)
         hidden = true
-        if(buttonNumber == 1) hidden = false		// Don't hide flip 90 if empty
-        
-        for(int actionMapItem = 0; actionMapItem < actionMap.size(); actionMapItem++){
-            if(settings['button_' + buttonNumber + '_' + actionMap[actionMapItem].'action']) {
+        actionMap.each{actionMapItem->
+            if(settings['button_' + buttonNumber + '_' + pushType + '_' + actionMapItem.'action']) {
                 if(sectionLabel) sectionLabel += '\n'
-                sectionLabel += '  ' + actionMap[actionMapItem].'descriptionActive'
-                if(actionMap[actionMapItem].'action' == 'setBrightness' && settings['button_' + buttonNumber + '_level']) sectionLabel += ' to ' + settings['button_' + buttonNumber + '_level'] + '%'
-                if(actionMap[actionMapItem].'action' == 'setTemp' && settings['button_' + buttonNumber + '_temp']) sectionLabel += ' to ' + settings['button_' + buttonNumber + '_temp'] + 'K'
-                sectionLabel += ' ' + settings['button_' + buttonNumber + '_' + actionMap[actionMapItem].'action']
-                hidden = true
+                sectionLabel += '  ' + actionMapItem.'descriptionActive'
+                if(actionMapItem.'action' == 'brightness' && settings['button_' + buttonNumber + '_' + pushType + '_brightness_level']) sectionLabel += ' to ' + settings['button_' + buttonNumber + '_' + pushType + '_brightness_level'] + '%'
+                if(actionMapItem.'action' == 'colorTemperature' && settings['button_' + buttonNumber + '_' + pushType + '_colorTemperature_level']) sectionLabel += ' to ' + settings['button_' + buttonNumber + '_' + pushType + '_colorTemperature_level'] + 'K'
+                sectionLabel += ' ' + settings['button_' + buttonNumber + '_' + pushType + '_' + actionMapItem.'action']
                 
-                setErrors = displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, actionMap[actionMapItem].'action')
+                setErrors = displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, actionMapItem.'action', pushType)
                 if(setErrors) hidden = false
                 
-                if(actionMap[actionMapItem].'action' == 'setBrightness' && !settings['button_' + buttonNumber + '_level']) hidden = false
-                if(actionMap[actionMapItem].'action' == 'setTemp' && !settings['button_' + buttonNumber + '_temp']) hidden = false
-                if(actionMap[actionMapItem].'action' == 'setColor' && !settings['button_' + buttonNumber + '_color']) hidden = false
-                if(actionMap[actionMapItem].'action' == 'cycleColor' && !settings['button_' + buttonNumber + '_colorCount']) hidden = false
+                if(actionMapItem.'action' == 'brightness' && !settings['button_' + buttonNumber + '_' + pushType + '_brightness_level']) hidden = false
+                if(actionMapItem.'action' == 'colorTemperature' && !settings['button_' + buttonNumber + '_' + pushType + '_colorTemperature_level']) hidden = false
+                if(actionMapItem.'action' == 'color' && !settings['button_' + buttonNumber + '_' + pushType + '_color_code']) hidden = false
+                if(actionMapItem.'action' == 'cycleColor' && !settings['button_' + buttonNumber + '_' + pushType + '_cycleColor_count']) hidden = false
             }
         }
-        if(anyErrors && !setErrors) hidden = true
         if(sectionLabel) sectionLabel = '\n' + sectionLabel
         sectionLabel = buttonMap[buttonNumber - 1].'fullName'.capitalize() + expandText + sectionLabel
         section(hideable: true, hidden: hidden, sectionLabel) {
-            displayCustomizeActionsAndDevicesButtons(buttonNumber, fieldOptions)
+            displayCustomizeActionsAndDevicesButtons(buttonNumber, fieldOptions, pushType)
             if(!settings['advancedSetup']) displayInfo('Select Advanced Setup for more options.')
         }
     }
 }
-def displayCustomizeActionsAndDevicesButtons(buttonNumber, fieldOptions) {
-    deviceOptions = [:]
-    settings['controlDevice'].each{it->
-        deviceOptions.put([it.'id', it.'label'])    // This confirmed works
+def displayCustomizeActionsAndDevicesButtons(buttonNumber, fieldOptions, pushType) {
+    outputDeviceFullList = [:]
+    settings['outputDevice'].each{singleDevice->
+        outputDeviceFullList.put([singleDevice.'id', getDeviceName(singleDevice)])
     }
-    deviceOptions = deviceOptions.sort()        // If deviceOptions customized per field (removing contradictory ones, or moving selected to top), move to within displayDefineActionsAndDeviceField
+    outputDeviceFullList = outputDeviceFullList.sort()        // If deviceOptions customized per field (removing contradictory ones, or moving selected to top), move to within displayDefineActionsAndDeviceField
     fieldOptions.eachWithIndex{fieldAction, fieldOptionNumber ->
-        actionMap.each{it->
-            if(it.'action' == fieldAction.key){
-                displayDefineActionsAndDeviceField(buttonNumber, it, deviceOptions)
-                if(anyErrors) displayError(displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, fieldAction.key))
+        actionMap.each{actionMapItem->
+            if(actionMapItem.'action' == fieldAction.key){
+                displayDefineActionsAndDeviceField(buttonNumber, actionMapItem, pushType, outputDeviceFullList)
+                if(anyErrors) displayError(displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, fieldAction.key, pushType))
             }
         }
     }
 }
 
-def displayDefineActionsAndDeviceField(buttonNumber, actionLine, deviceOptions){
-    fieldName = 'buttonId_' + buttonNumber + '_' + actionLine.'action'
+def displayDefineActionsAndDeviceField(buttonNumber, actionLine, pushType, outputDeviceFullList){
+    fieldName = 'buttonId_' + buttonNumber + '_' + pushType + '_' + actionLine.'action'
     fieldTitle = '<b>' + actionLine.'descriptionActive' + '</b>:'
     if(!settings[fieldName]) fieldTitle = actionLine.'description' + ' <font color="gray">(Select devices)</font>'
     
     width = 12
-    if(settings[fieldName] && actionLine.'action' == 'setBrightness') width = 11
-    if(settings[fieldName] && actionLine.'action' == 'setTemp') width = 11
-    if(settings[fieldName] && actionLine.'action' == 'setColor') width = 11
+    if(settings[fieldName] && actionLine.'action' == 'brightness') width = 11
+    if(settings[fieldName] && actionLine.'action' == 'colorTemperature') width = 11
+    if(settings[fieldName] && actionLine.'action' == 'color') width = 11
     if(settings[fieldName] && actionLine.'action' == 'cycleColor') width = 11
-    displaySelectField(fieldName, fieldTitle, deviceOptions, true, false, '', width)
+    displaySelectField(fieldName, fieldTitle, outputDeviceFullList, true, false,'', width)
 
-    displaysetBrightnessOption(buttonNumber, actionLine.'action')
-    displaySetTempOption(buttonNumber, actionLine.'action')
-    displaySetColorOption(buttonNumber, actionLine.'action')
-    displayCycleColorOption(buttonNumber, actionLine.'action')
+    displayBrightnessOption(buttonNumber, actionLine.'action', pushType)
+    displayColorTemperatureOption(buttonNumber, actionLine.'action', pushType)
+    displayColorOption(buttonNumber, actionLine.'action', pushType)
+    displayCycleColorOption(buttonNumber, actionLine.'action', pushType)
 }
 
-def displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, action){
-    if(!fieldOptions) return
+def displayCustomizeActionsAndDevicesErrors(buttonNumber, fieldOptions, action, pushType){
+    if(customActionsSetup == 'automap') return ''
+    if(!fieldOptions) return ''
     firstActionNumber = fieldOptions.findIndexOf{it.key==action}
-    if(firstActionNumber == 0) return
+    if(firstActionNumber == 0) return ''
+    firstDeviceName = 'button_' + buttonNumber + '_' + pushType + '_' + action
+    if(!settings[firstDeviceName]) return ''
     errorMessage = ''
-    firstDeviceName = 'button_' + buttonNumber + '_' + action
-    if(!settings[firstDeviceName]) return
     fieldOptions.findAll{it->
-        if(it.key == action) return
-        secondDeviceName = 'button_' + buttonNumber + '_' + it.key
+        if(it.key == action) return ''
+        secondDeviceName = 'button_' + buttonNumber + '_' + pushType + '_' + it.key
         if(checkDeviceConflict(settings[firstDeviceName], settings[secondDeviceName], action, it.key)) {
             if(errorMessage) errorMessage += '\n'
-            errorMessage += 'Can\'t set the same device to both ' + action + ' and ' + it.key + ' with the same button.'
+            errorMessage += 'Can\'t set the same device to both ' + action + ' and ' + it.key + ' with the same button.'        // This should use actionText; don't know how to get it from .key
         }
     }
     return errorMessage
 }
 
-def displaysetBrightnessOption(buttonNumber, buttonAction){
-    if(buttonAction != 'setBrightness') {
-      //  app.removeSetting('button_' + buttonNumber]
+def displayBrightnessOption(buttonNumber, buttonAction, pushType){
+    if(buttonAction != 'brightness') return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_brightness']) {
+        app.removeSetting('button_' + buttonNumber + '_' + pushType + '_brightness_level')
         return
     }
-    if(settings['button_' + buttonNumber + '_level'] == 0)  app.removeSetting('button_' + buttonNumber + '_level')
+    if(settings['button_' + buttonNumber + '_' + pushType + '_brightness_level'] == 0) app.removeSetting('button_' + buttonNumber + '_' + pushType + '_brightness_level')
                                                                                                             
     fieldSet = false
-    if(settings['button_' + buttonNumber] == buttonAction) fieldSet = true
-    if(settings['button_' + buttonNumber + '_' + buttonAction]) fieldSet = true
-    if(fieldSet) input name: 'button_' + buttonNumber + '_level', type: 'number', title:'', width: 1, submitOnChange:true
+    if(settings['button_' + buttonNumber + '_' + pushType] == buttonAction) fieldSet = true
+    if(settings['button_' + buttonNumber + '_' + pushType + '_' + buttonAction]) fieldSet = true
+    if(fieldSet) input name: 'button_' + buttonNumber + '_' + pushType + '_brightness_level', type: 'number', title:'', width: 1, submitOnChange:true
     
     infoText = 'Specify brightness level (percentage).'
     if(fieldSet) {
-        if(!settings['button_' + buttonNumber + '_level']) displayInfo(infoText)
-        if(settings['button_' + buttonNumber + '_level'] == 0) displayInfo(infoText)
+        if(!settings['button_' + buttonNumber + '_' + pushType + '_brightness_level']) displayInfo(infoText)
+        if(settings['button_' + buttonNumber + '_' + pushType + '_brightness_level'] == 0) displayInfo(infoText)
     }
 }
 
-def displaySetTempOption(buttonNumber, buttonAction){
-    if(buttonAction != 'setTemp') {
-      //  app.removeSetting('button_' + buttonNumber]
+def displayColorTemperatureOption(buttonNumber, buttonAction, pushType){
+    if(buttonAction != 'colorTemperature') return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_colorTemperature']) {
+        app.removeSetting('button_' + buttonNumber + '_' + pushType + '_colorTemperature_level')
         return
     }
-    if(settings['button_' + buttonNumber + '_temp'] == 0) app.removeSetting('button_' + buttonNumber + '_temp')
+    if(settings['button_' + buttonNumber + '_' + pushType + '_colorTemperature_level'] == 0) app.removeSetting('button_' + buttonNumber + '_' + pushType + '_colorTemperature_level')
                                                                                                             
     fieldSet = false
-    if(settings['button_' + buttonNumber] == buttonAction) fieldSet = true
-    if(settings['button_' + buttonNumber + '_' + buttonAction]) fieldSet = true
-    if(fieldSet) input name: 'button_' + buttonNumber  + '_temp', type: 'number', title:'', width: 1, submitOnChange:true
+    if(settings['button_' + buttonNumber + '_' + pushType] == buttonAction) fieldSet = true
+    if(settings['button_' + buttonNumber + '_' + pushType + '_' + buttonAction]) fieldSet = true
+    if(fieldSet) input name: 'button_' + buttonNumber + '_' + pushType + '_colorTemperature_level', type: 'number', title:'', width: 1, submitOnChange:true
     
-    infoText = 'Specify color tempertaure level (1800 to 6500, lower is more yellow).'
+    infoText = 'Specify color temperature level (' + parent.CONSTMinimumColorTemperature() + ' to ' + parent.CONSTMaximumColorTemperature() + ', lower is more yellow).'
     if(fieldSet) {
-        if(!settings['button_' + buttonNumber + '_temp']) displayInfo(infoText)
-        if(settings['button_' + buttonNumber + '_temp'] == 0) displayInfo(infoText)
+        if(!settings['button_' + buttonNumber + '_' + pushType + '_colorTemperature_level']) displayInfo(infoText)
+        if(settings['button_' + buttonNumber + '_' + pushType + '_colorTemperature_level'] == 0) displayInfo(infoText)
     }
 }
 
-def displaySetColorOption(buttonNumber, buttonAction){
-    if(buttonAction != 'setColor') {
-      //  app.removeSetting('button_' + buttonNumber]
+def displayColorOption(buttonNumber, buttonAction, pushType){
+    if(buttonAction != 'color') return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_color']) {
+        app.removeSetting('button_' + buttonNumber + '_' + pushType + '_color_code')
         return
     }
-    if(settings['button_' + buttonNumber + '_color'] == '#000000')  app.removeSetting('button_' + buttonNumber + '_color')
-                                                                                                            
+    if(settings['button_' + buttonNumber + '_' + pushType + '_color_code'] == '#000000') app.removeSetting('button_' + buttonNumber + '_' + pushType + '_color_code')                                                                                                 
     fieldSet = false
-    if(settings['button_' + buttonNumber] == buttonAction) fieldSet = true
-    if(settings['button_' + buttonNumber + '_' + buttonAction]) fieldSet = true
-    if(fieldSet) input name: 'button_' + buttonNumber + '_color', type: 'color', title:'', width: 1, submitOnChange:true
-    
+    if(settings['button_' + buttonNumber + '_' + pushType] == buttonAction) fieldSet = true
+    if(settings['button_' + buttonNumber + '_' + pushType + '_' + buttonAction]) fieldSet = true
+    if(fieldSet) input name: 'button_' + buttonNumber + '_' + pushType + '_color_code', type: 'color', title:'', width: 1, submitOnChange:true
     infoText = 'Use the color picker. If you want a light to be set to a specific color whenever turned on, using scheduler is preferred. Note: If device is already set to color, it will toggle back to white.'
     if(fieldSet) {
-        if(!settings['button_' + buttonNumber + '_color']) displayInfo(infoText)
-        if(settings['button_' + buttonNumber + '_color'] == '#000000') displayInfo(infoText)
+        if(!settings['button_' + buttonNumber + '_' + pushType + '_color_code']) displayInfo(infoText)
+        if(settings['button_' + buttonNumber + '_' + pushType + '_color_code'] == '#000000') displayInfo(infoText)
     }
 }
-def displayCycleColorOption(buttonNumber, buttonAction){
+def displayCycleColorOption(buttonNumber, buttonAction, pushType){
     if(buttonAction != 'cycleColor') return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_cycleColor']) {
+        app.removeSetting('button_' + buttonNumber + '_' + pushType + '_cycleColor_count')
+        return
+    }
+    if(settings['button_' + buttonNumber + '_' + pushType + '_cycleColor_count'] == 0) app.removeSetting('button_' + buttonNumber + '_' + pushType + '_cycleColor_count')                                                                                                    
     fieldSet = false
-    if(settings['button_' + buttonNumber] == buttonAction) fieldSet = true
-    if(settings['button_' + buttonNumber + '_' + buttonAction]) fieldSet = true
-    if(fieldSet) input name: 'button_' + buttonNumber + '_colorCount', type: 'number', title:'', width: 1, submitOnChange:true
+    if(settings['button_' + buttonNumber + '_' + pushType] == buttonAction) fieldSet = true
+    if(settings['button_' + buttonNumber + '_' + pushType + '_' + buttonAction]) fieldSet = true
+    if(fieldSet) input name: 'button_' + buttonNumber + '_' + pushType + '_cycleColor_count', type: 'number', title:'', width: 1, submitOnChange:true
     infoText = 'Specify the number of colors (ie 3 for primary, 6 for secondary, 12 for tertiary, etc.).'
     if(fieldSet) {
-        if(!settings['button_' + buttonNumber + '_colorCount']) displayInfo(infoText)
-        if(settings['button_' + buttonNumber + '_colorCount'] == 0) displayInfo(infoText)
+        if(!settings['button_' + buttonNumber + '_' + pushType + '_cycleColor_count']) displayInfo(infoText)
+        if(settings['button_' + buttonNumber + '_' + pushType + '_cycleColor_count'] == 0) displayInfo(infoText)
     }
 }
+
+def displaySetHoldOption(){
+    if(!settings['inputDevice']) return
+    if(!numberOfButtons) return
+    if(!settings['advancedSetup'] && !settings['setHold']) return
+    fieldName = 'setHold'
+    holdAvailable = false
+    settings['inputDevice'].any{singleDevice->
+        holdAvailable = singleDevice.hasCapability('HoldableButton')
+    }
+    if(!holdAvailable) {
+        if(settings['inputDevice'].size() == 1) displayInfo('The Pico ' + settings['inputDevice'] + ' does not appear to support Long Press. To set Long Press actions, change the device type from "Lutron Fast Pico."')
+        if(settings['inputDevice'].size() > 1) displayInfo('The Picos do not appear to support Long Press. To set Long Press actions, change the device type from "Lutron Fast Pico."')
+        return
+    }
+    displaySetHoldOptionEnabled(fieldName)
+    displaySetHoldOptionDisabled(fieldName)
+}
+def displaySetHoldOptionEnabled(fieldName){
+    if(!settings[fieldName]) return
+    def fieldTitleTrue = 'Automapping Long Push to the same things. Click to disable.'
+    def fieldTitleFalse
+    if(customActionsSetup != 'automap') fieldTitleTrue = 'Click to not set Long Push options.'
+    displayBoolField(fieldName, fieldTitleTrue, fieldTitleFalse, false, true)
+}
+def displaySetHoldOptionDisabled(fieldName){
+    if(settings[fieldName]) return
+    def fieldTitleTrue = 'Click to automap Long Push to the same things.'
+    def fieldTitleFalse
+    if(customActionsSetup != 'automap') fieldTitleTrue = 'Click to set Long Push options.'
+    displayBoolField(fieldName, fieldTitleTrue, fieldTitleFalse, false, true)
+}
+
 def displayDimmingProgressionOption(){
     if(!settings['advancedSetup']) return
     if(!checkAnyDeviceSet()) return
     if(anyErrors) return
     dimmingSet = false
+    if(customActionsSetup == 'automap') dimmingSet = true
     if(customActionsSetup == 'actions' || customActionsSetup == 'actionsAndDevices'){
         for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-// Replace with actionMap type = 'dim'
-            if(settings['button_' + buttonNumber] == 'brighten' && settings['button_' + buttonNumber + '_brighten']) dimmingSet = true
-            if(settings['button_' + buttonNumber] == 'dim' && settings['button_' + buttonNumber + '_dim']) dimmingSet = true
+            if(!showButtons.contains(buttonNumber)) continue
+            
+            if(settings['button_' + buttonNumber + '_push'] == 'brighten') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push_brighten']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push'] == 'dim') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push_dim']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold'] == 'brighten') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold_brighten']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold'] == 'dim') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold_dim']) dimmingSet = true
         }
     }
     if(!dimmingSet) return
-    sectionTitle = 'Click to set dimming steps (Optional)'
-    if(settings['dimmingProgressionSteps']) sectionTitle = 'Dimming steps: ' + settings['dimmingProgressionSteps']
-    if(!sectionTitle) sectionTitle = '<b>Set dimming steps:</b>'
+    sectionTitle = ''
+    if(settings['pushDimmingProgressionSteps']) sectionTitle = 'Push dimming steps: ' + settings['pushDimmingProgressionSteps']
+    if(settings['heldDimmingProgressionSteps']) {
+        if(sectionTitle) sectionTitle += '\n'
+        sectionTitle += 'Push and hold dimming steps: '+ settings['heldDimmingProgressionSteps']
+    }
+    if(!sectionTitle) sectionTitle = 'Click to set dimming steps (Optional)'
     
     section(hideable: true, hidden: true, sectionTitle + expandText) {
         infoTip = 'Number of steps it takes to brighten (or dim) from 1 to 100%.'
-        if(!settings['dimmingProgressionSteps']) infoTip = 'This is the number of steps it takes to brighten (or dim) from 1 to 100% brightness. It uses a geometric progression. For instance, with 10 steps, pressing the brighten button would go from 1% to 2%, and then to 4, 7, 11, 17, 25, 36, 52, 74, and finally 100%.'
-        if(settings['dimmingProgressionSteps'] > 30) displayError('Maximum dimming steps is 30.')
-        if(settings['dimmingProgressionSteps'] && settings['dimmingProgressionSteps'] < 1) displayError('Must be at least 1.')
+        if(!settings['pushDimmingProgressionSteps'] && !settings['heldDimmingProgressionSteps']) infoTip = 'This is the number of button pushes it takes to brighten (or dim) from 1 to 100% brightness. Recommended between 8 and 15.'
+        if(settings['pushDimmingProgressionSteps'] > 50 || settings['heldDimmingProgressionSteps'] > 50) displayError('Maximum dimming steps is 50.')
+        if(settings['pushDimmingProgressionSteps'] > 25 || settings['heldDimmingProgressionSteps'] > 35) displayWarning('Really recommend a smaller number.')
+        if((settings['pushDimmingProgressionSteps'] && settings['pushDimmingProgressionSteps'] < 2) || (settings['heldDimmingProgressionSteps'] && settings['heldDimmingProgressionSteps'] < 2)) displayError('Must be at least 2.')
+        if((settings['pushDimmingProgressionSteps'] && settings['pushDimmingProgressionSteps'] < 3) || (settings['heldDimmingProgressionSteps'] && settings['heldDimmingProgressionSteps'] < 5)) displayWarning('Really recommend a larger number.')
+        
         displayInfo(infoTip)
-        fieldName = 'dimmingProgressionSteps'
-        displayDimmingProgressionOptionComplete(fieldName)
-        displayDimmingProgressionOptionIncomplete(fieldName)
-    }
-}
-def displayDimmingProgressionOptionComplete(fieldName){
-    if(!settings[fieldName]) return
-    
-    dimmingSet = false
-    for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-// Replace with actionMap type = 'dim'
-        if(settings['button_' + buttonNumber] == 'brighten' && settings['button_' + buttonNumber + '_brighten']) dimmingSet = true
-        if(settings['button_' + buttonNumber] == 'dim' && settings['button_' + buttonNumber + '_dim']) dimmingSet = true
-    }
-    if(!dimmingSet) return
-    fieldTitle = 'Dimming steps:'
-
-    displayTextField(fieldName, fieldTitle, 'number', false)
-}
-def displayDimmingProgressionOptionIncomplete(fieldName){
-    if(settings[fieldName]) return
-    dimmingSet = false
-        for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-// Replace with actionMap type = 'dim'
-            if(settings['button_' + buttonNumber] == 'brighten' && settings['button_' + buttonNumber + '_brighten']) dimmingSet = true
-            if(settings['button_' + buttonNumber] == 'dim' && settings['button_' + buttonNumber + '_dim']) dimmingSet = true
+        fieldName = 'pushDimmingProgressionSteps'
+        displayDimmingProgressionOptionComplete(fieldName, 'push')
+        displayDimmingProgressionOptionIncomplete(fieldName, 'push')
+        fieldName = 'heldDimmingProgressionSteps'
+        displayDimmingProgressionOptionComplete(fieldName, 'hold')
+        displayDimmingProgressionOptionIncomplete(fieldName, 'hold')
+        if(!settings['pushDimmingProgressionSteps'] && settings['heldDimmingProgressionSteps']) displayInfo('It uses a geometric progression. For instance, with 8 steps, pressing the brighten button would go from 1%, 2, 4, 7, 14, 27, 52, and 100%. Minimum 2. Maximum 99.')
+        if(settings['pushDimmingProgressionSteps']) {
+            multiplier = parent.getOptimalGeometricProgressionFactor(settings['pushDimmingProgressionSteps'], 'push', app.label)
+            displayInfo('With ' + settings['pushDimmingProgressionSteps'] + ' steps, brightnesses will be ' + parent.computeGeometricProgression(multiplier, settings['pushDimmingProgressionSteps'], false, app.label) + ' (in reverse order for dimming).')
         }
-    if(!dimmingSet) return
-    fieldTitle = 'Enter dimming steps (optional, default ' + parent.CONSTPushDimmingTotalSteps() + '):'
-    displayTextField(fieldName, fieldTitle, 'number', false)
-}
-
-def displayScheduleSection(){
-    if(!settings['controllerDevice']) return
-    if(!settings['controlDevice']) return
-    if(!settings['advancedSetup']) return
-    if(!checkAnyDeviceSet()) return
-    if(anyErrors) return
-    
-    section(){}
-    
-    hidden = true
-    if(settings['timeTypeStart'] && !settings['timeTypeStop']) hidden = false
-    if(settings['timeStart'] && settings['timeStart'] == settings['timeStop']) hidden = false
-    if(!validateTimes('start')) hidden = false
-    if(!validateTimes('stop')) hidden = false
-
-    section(hideable: true, hidden: hidden, getTimeSectionTitle()){
-        if(!settings['timeTypeStart'] && validateTimes('start') && validateTimes('stop') && !settings['days']  && !settings['includeDates'] && !settings['excludeDates']) displayInfo('This will limit when this ' + thisDescription + ' is active. You can create another ' + thisDescription + ' "app" to do something else for opposite times/days.')
-        if(settings['timeStart'] && settings['timeStart'] == settings['timeStop']) displayError('You can\'t have the same time to start and stop.')
-
-        displayTimeTypeOption('start')
-        displayTimeOption('start')
-        displaySunriseTypeOption('start')
-        displayTimeTypeOption('stop')
-        displayTimeOption('stop')
-        displaySunriseTypeOption('stop')
-        displayDaysOption()
-        displayDatesOptions(thisType)
+        if(settings['heldDimmingProgressionSteps'] && settings['pushDimmingProgressionSteps'] != settings['heldDimmingProgressionSteps']) {
+            multiplier = parent.getOptimalGeometricProgressionFactor(settings['heldDimmingProgressionSteps'], 'hold', app.label)
+            displayInfo('With ' + settings['heldDimmingProgressionSteps'] + ' steps, brightnesses will be ' + parent.computeGeometricProgression(multiplier, settings['heldDimmingProgressionSteps'], false, app.label) + ' (in reverse order for dimming).')
+        }
     }
 }
+def displayDimmingProgressionOptionComplete(fieldName, pushType){
+    if(!settings[fieldName]) return
+    if(pushType == 'hold' && !setHold) return
+    
+    dimmingSet = false
+    if(customActionsSetup == 'automap') dimmingSet = true
+    if(customActionsSetup == 'actions' || customActionsSetup == 'actionsAndDevices'){
+        for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
+            if(settings['button_' + buttonNumber + '_push'] == 'brighten') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push_brighten']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push'] == 'dim') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push_dim']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold'] == 'brighten') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold_brighten']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold'] == 'dim') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold_dim']) dimmingSet = true
+        }
+    }
+    if(!dimmingSet) return
+    fieldTitle = 'Dimming steps for Push:'
+    if(pushType == 'hold') fieldTitle = 'Dimming steps for Long Push:'
 
-// Returns true if showing button (ie 2 button has not Middle button)
-def checkIfShowButton(number){
-    if(buttonMap[number - 1].'advanced' && !settings['advancedSetup']) return false
-    if(!parent.checkIsDimmableMulti(settings['controlDevice']) && buttonMap[number].'type' == 'dim') return false
-    return true
+    displayTextField(fieldName, fieldTitle,'number', false)
+}
+def displayDimmingProgressionOptionIncomplete(fieldName, pushType){
+    if(settings[fieldName]) return
+    if(pushType == 'hold' && !setHold) return
+    dimmingSet = false
+    if(customActionsSetup == 'automap') dimmingSet = true
+    if(customActionsSetup == 'actions' || customActionsSetup == 'actionsAndDevices'){
+        for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
+            if(settings['button_' + buttonNumber + '_push'] == 'brighten') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push_brighten']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push'] == 'dim') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_push_dim']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold'] == 'brighten') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold_brighten']) dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold'] == 'dim') dimmingSet = true
+            if(settings['button_' + buttonNumber + '_hold_dim']) dimmingSet = true
+        }
+    }
+    if(!dimmingSet) return
+    fieldTitle = 'Enter dimming steps for Push (optional, default ' + parent.CONSTPushDimmingTotalSteps() + '):'
+    if(pushType == 'hold') fieldTitle = 'Enter dimming steps for Long Push (optional, default ' + parent.CONSTHoldDimmingTotalSteps() + '):'
+    displayTextField(fieldName, fieldTitle,'number', false)
+// Need to figure out how to display this for either Push or Hold, not both
+}
+
+// Returns list of available buttons
+def getShowButtons(number){
+    returnValue = []
+    if(numberOfButtons == 2){
+        returnValue << 1
+        returnValue << 5
+    }
+    if(numberOfButtons == 4){
+        returnValue << 1
+        returnValue << 2
+        returnValue << 4
+        returnValue << 5
+    }
+    if(numberOfButtons == 5){
+        returnValue << 1
+        returnValue << 2
+        returnValue << 3
+        returnValue << 4
+        returnValue << 5
+    }
+    return returnValue
+}
+                                     
+def getButtonNumbers(){
+    if(!settings['inputDevice']) return
+    def number = 1
+    settings['inputDevice'].each{singleDevice->
+        if(singleDevice.currentValue('numberOfButtons')) {
+            if(singleDevice.currentValue('numberOfButtons').toInteger() > number) number = singleDevice.currentValue('numberOfButtons').toInteger()
+        }
+    }
+    if(number == 1) number = 5
+    
+    return number
 }
 
 def checkDefineActionButNoDevice(){
     for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-        if(settings['button_' + buttonNumber]){
-            if(!settings['button_' + buttonNumber + '_' + settings['button_' + buttonNumber]]) return settings['button_' + buttonNumber]
+        if(settings['button_' + buttonNumber + '_push']){
+            if(!settings['button_' + buttonNumber + '_push_' + settings['button_' + buttonNumber + '_push']]) return settings['button_' + buttonNumber + '_push']
+        }
+        if(settings['button_' + buttonNumber + '_hold']){
+            if(!settings['button_' + buttonNumber + '_hold_' + settings['button_' + buttonNumber + '_hold']]) return settings['button_' + buttonNumber + '_hold']
         }
     }
     return false
 }
-                                     
+
 def checkDeviceConflict(firstDeviceMulti, secondDeviceMulti, firstAction, secondAction){
     if(!firstDeviceMulti) return
     if(!secondDeviceMulti) return
     // This should use action.type, rather than defining conflicts
     if(firstAction == 'on' && !['off', 'toggle'].contains(secondAction)) return
-    if(firstAction == 'off' && !['on', 'resume', 'setBrightness', 'setTemp', 'setColor', 'cycleColor'].contains(secondAction)) return
+    if(firstAction == 'off' && !['on', 'toggle', 'resume', 'brighten', 'dim', 'brightness', 'colorTemperature', 'color', 'cycleColor'].contains(secondAction)) return
     if(firstAction == 'toggle' && !['off', 'on'].contains(secondAction)) return
-    if(firstAction == 'dim' && !['brighten', 'off', 'resume', 'setBrightness'].contains(secondAction)) return
-    if(firstAction == 'brighten' && !['dim', 'off', 'resume', 'setBrightness'].contains(secondAction)) return
+    if(firstAction == 'dim' && !['brighten', 'off', 'resume', 'brightness'].contains(secondAction)) return
+    if(firstAction == 'brighten' && !['dim', 'off', 'resume', 'brightness'].contains(secondAction)) return
     if(firstAction == 'resume' && !['dim', 'brighten', 'off'].contains(secondAction)) return
-    if(firstAction == 'setBrightness' && !['off', 'dim', 'brighten'].contains(secondAction)) return
-    if(firstAction == 'setTemp' && !['off', 'setColor', 'cycleColor'].contains(secondAction)) return
-    if(firstAction == 'setColor' && !['off', 'setTemp', 'cycleColor'].contains(secondAction)) return
-    if(firstAction == 'cycleColor' && !['off', 'setTemp', 'setColor'].contains(secondAction)) return
+    if(firstAction == 'brightness' && !['off', 'dim', 'brighten'].contains(secondAction)) return
+    if(firstAction == 'colorTemperature' && !['off', 'color', 'cycleColor'].contains(secondAction)) return
+    if(firstAction == 'color' && !['off', 'colorTemperature', 'cycleColor'].contains(secondAction)) return
+    if(firstAction == 'cycleColor' && !['off', 'colorTemperature', 'color'].contains(secondAction)) return
     returnValue = false
     firstDeviceMulti.each{firstDevice->
         secondDeviceMulti.each{secondDevice->
@@ -562,18 +760,18 @@ def compareDeviceLists(multiDevice1, multiDevice2){
 }
 
 // Returns an ordered map of actions per button
-def setActionsPerButton(buttonNumber, fieldValue = false, unique = false){
+def setActionsPerButton(buttonNumber, pushType, fieldValue = false, unique = false){
     fieldOptions = [:]
     fieldOptions = setActionsPerButtonPreset(fieldOptions, fieldValue)
-    //fieldOptions = setActionsPerButtonDefault(fieldOptions, fieldValue, buttonNumber)
-    fieldOptions = setActionsPerButtonType(fieldOptions, fieldValue, buttonNumber)
-    fieldOptions = setActionsPerButtonOther(fieldOptions, fieldValue, buttonNumber)
+    fieldOptions = setActionsPerButtonDefault(fieldOptions, fieldValue, pushType, buttonNumber)
+    fieldOptions = setActionsPerButtonType(fieldOptions, fieldValue, pushType, buttonNumber)
+    fieldOptions = setActionsPerButtonOther(fieldOptions, fieldValue, pushType, buttonNumber)
     
     if(!settings['advancedSetup']) {        // Remove any already picked
         for(int i = 1; i < buttonMap.size() + 1; i++){
             if(i != buttonNumber){
                 actionMap.each{it->
-                    if(settings['button_' + i] == it.'action') fieldOptions.remove(it.'action')
+                    if(settings['button_' + i + '_' + pushType] == it.'action') fieldOptions.remove(it.'action')
                 }
             }
         }
@@ -590,54 +788,68 @@ def setActionsPerButtonPreset(fieldOptions, fieldValue){
     }
     return fieldOptions
 }
-
-def setActionsPerButtonType(fieldOptions, fieldValue, buttonNumber){
+def setActionsPerButtonDefault(fieldOptions, fieldValue, pushType, buttonNumber){
+    if(!fieldOptions) fieldOptions = [:]
+    it = getActionFromButtonNumber(buttonNumber)      // 2) Default
+    if(setActionsPerButtonProcess(fieldOptions, it, fieldValue, pushType, buttonNumber)) fieldOptions[it.action] = it.'actionText'.capitalize()
+    return fieldOptions
+}
+def setActionsPerButtonType(fieldOptions, fieldValue, pushType, buttonNumber){
     if(!fieldOptions) fieldOptions = [:]
     actionMap.findAll{it->      // 3) Correct "type"
         if(it.'type' == buttonMap[buttonNumber - 1].'type') {
-            if(setActionsPerButtonProcess(fieldOptions, it, fieldValue)) fieldOptions[it.action] = it.'actionText'.capitalize()
+            if(setActionsPerButtonProcess(fieldOptions, it, fieldValue, pushType, buttonNumber)) fieldOptions[it.action] = it.'actionText'.capitalize()
         }
     }
     return fieldOptions
 }
-def setActionsPerButtonOther(fieldOptions, fieldValue, buttonNumber){
+def setActionsPerButtonOther(fieldOptions, fieldValue, pushType, buttonNumber){
     actionMap.findAll{it->      // 4) The rest
-        if(it.'type' != buttonMap[buttonNumber - 1]['type']) {
-            if(setActionsPerButtonProcess(fieldOptions, it, fieldValue)) fieldOptions[it.action] = it.'actionText'.capitalize()
+        if(it.'type' != buttonMap[buttonNumber - 1]['type'] && it.'defaultButton' != buttonNumber) {
+            if(setActionsPerButtonProcess(fieldOptions, it, fieldValue, pushType, buttonNumber)) fieldOptions[it.action] = it.'actionText'.capitalize()
         }
     }
     return fieldOptions
 }
-def setActionsPerButtonProcess(fieldOptions, actionMapLine, fieldValue){
+// Returns false if not showing action option
+def setActionsPerButtonProcess(fieldOptions, actionMapLine, fieldValue, pushType, buttonNumber){
     if(!actionMapLine) return
-    if(actionMapLine?.'advanced' && !advancedSetup) return
+    if(actionMapLine?.'advanced' && !advancedSetup){
+        if(!settings['buttonId_' + buttonNumber + '_' + pushType + '_' + actionMapLine.'action'] || fieldValue) return
+    }
     if(actionMapLine.'actionText' == fieldValue) return
 
     return true
 }
 
 def checkAnyDeviceSet(){
-    for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-        if(!checkIfShowButton(buttonNumber)) continue
-        for(int actionNumber = 0; actionNumber < actionMap.size(); actionNumber++){
-            if(settings['button_' + buttonNumber] == actionMap[actionNumber].'action' && settings['controlDevice'].size() == 1) return true
-            if(settings['button_' + buttonNumber + '_' + actionMap[actionNumber].'action']) return true
+    if(customActionsSetup == 'automap') return true
+
+    for(int pushActionLoop = 0; pushActionLoop < 2; pushActionLoop++){        // Repeat for push/hold
+        pushType = 'push'
+        if(pushActionLoop == 1) pushType = 'hold'
+        for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
+            if(!showButtons.contains(buttonNumber)) continue
+            for(int actionNumber = 0; actionNumber < actionMap.size(); actionNumber++){
+                if(settings['button_' + buttonNumber + '_' + pushType] == actionMap[actionNumber].'action' && settings['outputDevice'].size() == 1) return true
+                if(settings['button_' + buttonNumber + '_' + pushType + '_' + actionMap[actionNumber].'action']) return true
+            }
         }
     }
     return false
 }
 
-def resetControllerDevices(deviceName){
+def resetInputDevices(deviceName){
     if(!deviceName) return
-    app.removeSetting(deviceName)
-    setDeviceById(deviceName + 'Id', deviceName, 'pushableButton')
+    setInputDeviceById(deviceName + 'Id', deviceName,'pushableButton')
 }
-def setDeviceById(deviceIdName, deviceName, capability){
+
+def setOutputDeviceById(deviceIdName, deviceName, capability){
     if(!settings[deviceIdName]) return
     if(!(parentDeviceList = parent.getDeviceList())) return
     newVar = []
     settings[deviceIdName].each{deviceId->
-        parentDeviceList.find{singleDevice->
+         settings['outputDevice'].find{singleDevice->
             if(singleDevice.id == deviceId){
                 newVar.add(singleDevice)
             }
@@ -647,288 +859,362 @@ def setDeviceById(deviceIdName, deviceName, capability){
 }
 
 def resetDevices(){
+    for(int pushActionLoop = 0; pushActionLoop < 2; pushActionLoop++){        // Repeat for push/hold
+        pushType = 'push'
+        if(pushActionLoop == 1) pushType = 'hold'
         for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-            for(int actionMapItem = 0; actionMapItem < actionMap.size(); actionMapItem++){
-                app.removeSetting('button_' + buttonNumber + '_' + actionMap[actionMapItem].'action')
-                if(!settings['controlDevice']) continue
-                if(!checkIfShowButton(buttonNumber)) continue
-                if(settings['button_' + buttonNumber] == actionMap[actionMapItem].'action' && settings['controlDevice'].size() == 1){
-                    app.updateSetting('button_' + buttonNumber + '_' + actionMap[actionMapItem].'action', [type: "capability.switch", value: settings['controlDevice']])
+            if(!showButtons.contains(buttonNumber)) continue
+            actionMap.each{actionMapItem->
+                buttonAction = actionMapItem.'action'
+
+                if(!settings['outputDevice']) return
+                
+                if(customActionsSetup == 'automap'){        // With automap, set default action button to control device
+                    app.removeSetting('buttonId_' + buttonNumber + '_' + pushType + '_' + buttonAction)
+                    app.removeSetting('button_' + buttonNumber + '_' + pushType + '_' + buttonAction)
+                    app.removeSetting('button_' + buttonNumber + '_' + pushType)
+                    if(actionMapItem.'defaultButton' == buttonNumber && (setHold || pushType == 'push')){
+                        app.updateSetting('buttonId_' + buttonNumber + '_' + pushType + '_' + buttonAction, [type: "capability.switch", value: settings['outputDevice']])
+                        app.updateSetting('button_' + buttonNumber + '_' + pushType + '_' + buttonAction, [type: "capability.switch", value: settings['outputDevice']])
+                    }
                 }
-                if(settings['button_' + buttonNumber] != actionMap[actionMapItem].'action') app.removeSetting('buttonId_' + buttonNumber + '_' + actionMap[actionMapItem].'action')
-                setDeviceById('buttonId_' + buttonNumber + '_' + actionMap[actionMapItem].'action', 'button_' + buttonNumber + '_' + actionMap[actionMapItem].'action','switch')
+                
+                if(settings['customActionsSetup'] == 'actions'){        // With actions only, if only one control device, set to control device; otherwise, use id
+                    if(settings['button_' + buttonNumber + '_' + pushType] != actionMapItem.'action') app.removeSetting('buttonId_' + buttonNumber + '_' + pushType + '_' + buttonAction)
+                    if(settings['button_' + buttonNumber + '_' + pushType] == actionMapItem.'action' && settings['outputDevice'].size() == 1){
+                        app.updateSetting('button_' + buttonNumber + '_' + pushType + '_' + buttonAction, [type: "capability.switch", value: settings['outputDevice']])
+                    }
+                    if(settings['button_' + buttonNumber + '_' + pushType] == actionMapItem.'action' && settings['outputDevice'].size() > 1){
+                        setOutputDeviceById('buttonId_' + buttonNumber + '_' + pushType + '_' + buttonAction, 'button_' + buttonNumber + '_' + pushType + '_' + buttonAction,'switch')
+                    }
+                }
+                
+                if(settings['customActionsSetup'] == 'actionsAndDevices'){        // With actions and devices, set to id
+                    app.removeSetting('button_' + buttonNumber + '_' + pushType)
+                    if(!settings['buttonId_' + buttonNumber + '_' + pushType + '_' + buttonAction]) app.removeSetting( 'button_' + buttonNumber + '_' + pushType + '_' + buttonAction)
+                    setOutputDeviceById('buttonId_' + buttonNumber + '_' + pushType + '_' + buttonAction, 'button_' + buttonNumber + '_' + pushType + '_' + buttonAction,'switch')
+                }
             }
         }
+    }
 }
+
 def buildButtonMap(){
-    return [['fullName':'flip 90°', 'shortName':'flip90', 'type':'on', 'eventType':'push', 'advanced':false],
-            ['fullName':'flip 180°', 'shortName':'flip180', 'type':'on', 'eventType':'push', 'advanced':false],
-            ['fullName':'rotate clockwise', 'shortName':'clockwise', 'type':'dim', 'eventType':'released', 'advanced':false],
-            ['fullName':'rotate counter-clockwise', 'shortName':'counterClockwise', 'type':'dim', 'eventType':'held', 'advanced':false],
-            ['fullName':'shake', 'shortName':'shake', 'type':'on', 'eventType':'doubleTapped', 'advanced':true]]
+    return [['fullName':'top ("On") button', 'shortName':'top', 'type':'on'],
+    ['fullName':'up button', 'shortName':'up', 'type':'dim'],
+        ['fullName':'middle button', 'shortName':'middle', 'type':'on'],
+        ['fullName':'down button', 'shortName':'down', 'type':'dim'],
+        ['fullName':'bottom ("Off") button', 'shortName':'bottom', 'type':'on']]
 }
 
 def getActionFromButtonNumber(buttonNumber){
+    def returnValue
      actionMap.find{it->
            if(it.'defaultButton' == buttonNumber) returnValue = it
      }
-     returnValue
+     return returnValue
 }
 
-
 /* ************************************************************************ */
 /*                                                                          */
-/*                                 End UI.                                  */
-/*                                                                          */
-/* ************************************************************************ */
-
-/* ************************************************************************ */
-/*                                                                          */
-/*                                 End UI.                                  */
+/*                          End display functions.                          */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                                 End UI.                                  */
+/*                          End display functions.                          */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                                 End UI.                                  */
+/*                          End display functions.                          */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                                 End UI.                                  */
+/*                               Begin logic.                               */
+/*                                                                          */
+/* ************************************************************************ */
+
+/* ************************************************************************ */
+/*                                                                          */
+/*                              Begin logic.                                */
 /*                                                                          */
 /* ************************************************************************ */
 
 def installed() {
-    putLog(710, 'trace', 'Installed')
-    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), app.getName()))
+    putLog(949,'trace', 'Installed')
+    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), 'Pico'))
     initialize()
 }
 
 def updated() {
-    putLog(716, 'trace', 'Updated')
-    unsubscribe()
+    putLog(955,'trace','Updated')
+    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), 'Pico'))
     initialize()
 }
 
 def initialize() {
-    putLog(722, 'trace', '^ initialize ^')
-    app.updateLabel(parent.appendChildAppTitle(app.getLabel(), app.getName()))
+    putLog(961,'trace','^')
+    thisAppType = 'pico'
 
-    subscribe(controllerDevice, "pushed.1", buttonEvent)
-    subscribe(controllerDevice, "pushed.2", buttonEvent)
-    subscribe(controllerDevice, "pushed.3", buttonEvent)
-    subscribe(controllerDevice, "pushed.4", buttonEvent)
-    subscribe(controllerDevice, "pushed.5", buttonEvent)
-    subscribe(controllerDevice, "pushed.6", buttonEvent)
-    
-    //doubleTapped, release and hold used by kkossev's driver
-    subscribe(controllerDevice, "doubleTapped", buttonEvent)
-    subscribe(controllerDevice, "released", buttonEvent)
-    subscribe(controllerDevice, "held", buttonEvent)
-        
-    dimValue = parent.CONSTPushDimmingTotalSteps()
-    if(settings['dimmingProgressionSteps']) dimValue = settings['dimmingProgressionSteps']
-    atomicState.dimmingProgressionFactor = parent.computeOptiomalGeometricProgressionFactor(dimValue, app.id)
-    putLog(740, 'info', 'Brightening/dimming factor: ' + atomicState.dimmingProgressionFactor + '.')
-
-    setScheduleProcessDates()
-    
+    setEnvironmentActive()
     processDates()
-    setTime()
+    setScheduleTime()
+    setScheduleProcessDates()
+    subscribeDevices()
 
-    putLog(747, 'trace', '¬ initialize ¬')
+    putLog(970,'trace','¬')
 }
 
-def buttonEvent(evt){
-    putLog(751, 'info', '^')
+def buttonPushed(evt){
+    putLog(974,'info','^')
+    thisAppType = 'pico'
 
-    buttonNumber = convertDriver(evt, parent.getCubeSide(evt.device.id, app.id))
-    buttonNumber.each{         // create false loop, from which to exit with "return", but still perform storeCubeSide; is there a less stupid way to do it?
+    if(!getEnvironmentActive()) {
+        putLog(978,'trace', 'Environment conditions not met, exiting')
+        return
+    }
+// Need to schedule updating times for sunrise/set drift (etc)
+// Used to have it, but may have removed the funtions?
+    getScheduleTime()
+    if(!parent.checkNowBetweenTimes(ttime['start']['time'], ttime['stop']['time'], app.label)) {
+        putLog(985,'trace', 'Not within scheduled time, exiting')
+        return
+    }
 
-    if(buttonNumber == false) return
-    
-    // If not correct day, return nulls
-    if(!checkIncludeDates()) return
-    // if not between start and stop time, return nulls
-    if(!parent.checkNowBetweenTimes(atomicState.timestampStart, atomicState.timestampStop, app.id)) return
-    if(!getEnvironmentActive()) return
+    buttonNumber = assignButtonNumber(evt.device, evt.value)
 
-    if(!actionMap) actionMap = buildActionMap('cube')
+    // Needs to be state since we're passing back and forth to parent for progressive dim and brightening
+    pushType = evt.name
+    if(pushType == 'pushed') pushType = 'push'
+    if(pushType == 'held') pushType = 'hold'
 
-    actionMap.each{switchAction ->
-        device = settings['button_' + buttonNumber + '_' + switchAction.'action']
+    def logMessage = ''
+    buildActionMap(thisAppType).each{switchAction ->
+        device = settings['button_' + buttonNumber + '_' + pushType + '_' + switchAction.'action']
         if(!device) return
-  
+        
+        def fullMap = [:]
+        fullMap = getActionMaps(switchAction.'action', buttonNumber, pushType)
+        parent.mergeMapToTableMulti(device, 'nonSchedule', fullMap, app.label)
         device.each{singleDevice->
-            def tempMap
-            def brightness
-            def stateValue
-            brightness = parent._getNextLevelDimmable(singleDevice, switchAction.'action', atomicState.dimmingProgressionFactor, app.id)
-            if(switchAction.'action' == 'setBrightness')  brightness = settings['button_' + buttonNumber + '_level']
-            brightnessMap = parent.getNonScheduleLevelMap('brightness', brightness, app.id)         // dim, brighten
-            if(switchAction.'action' == 'setTemp')  tempMap = ['temp':settings['button_' + buttonNumber + '_temp']]
-            setColorMap = getColorMap(singleDevice, switchAction.'action', buttonNumber)
-            setCycleMap = getCycleColorMap(singleDevice, switchAction.'action', buttonNumber)
-            fullMap = parent.combineMaps(brightnessMap, tempMap, setColorMap, setCycleMap, '', app.id)
-            stateValue =  performToggle(singleDevice, switchAction.'action')
-            if(brightnessMap) stateValue = 'on'
+            def brightenMap = ''
+            def cycleColorMap = ''
+            def deviceFullMap = ''
+        	def stateValue = ''
+            def toggleValue = ''
+            brightenMap = getPushBrightenMap(singleDevice, switchAction.'action', buttonNumber, pushType) // Don't combine these into a function (as with getActionMaps) because needs to turn on if brightenMap
+            cycleColorMap = getCycleColorMap(singleDevice, switchAction.'action', buttonNumber, pushType)	
+            deviceFullMap = parent.combineMaps(brightenMap, cycleColorMap, '', '', '', app.label)
+            if(brightenMap) stateValue = 'on'
+            toggleValue = performToggle(singleDevice, switchAction.'action')
+            if(toggleValue) stateValue = toggleValue
 
-            if(fullMap) putLog(784, 'trace', '[' + singleDevice + '] settings ' + fullMap)
-            parent.mergeMapToTable(singleDevice.id, 'state', stateValue, app.id)
-            parent.mergeMapToTable(singleDevice.id, 'nonSchedule', fullMap, app.id)
+            parent.mergeMapToTableSingle(singleDevice, 'state', stateValue, app.label)
+            parent.mergeMapToTableSingle(singleDevice, 'nonSchedule', deviceFullMap, app.label)
+            if(stateValue || deviceFullMap) {
+                if(logMessage) logMessage += ', '
+                if(stateValue) logMessage += '[' + singleDevice + '] ' + stateValue
+                if(deviceFullMap) logMessage += deviceFullMap.toString() + ' (' + singleDevice + ')'
+            }
         }
-        if(switchAction.'action' == 'resume') parent.resumeDeviceScheduleMulti(device, app.id)       //??? this function needs to be rewritten, I think
-
-        parent.setDeviceMulti(device, 'cube', app.id)
+        if(switchAction.'action' == 'resume') parent.resumeDeviceScheduleMulti(device, app.label)       //??? this function needs to be rewritten, I think
+        if(pushType == 'hold') holdNextLevelMulti(device, switchAction.'action')
+        parent.setDeviceMulti(device, thisAppType, app.id, app.label)
+        if(fullMap){
+            if(logMessage) logMessage += ', '
+            logMessage += fullMap
+        }
     }
-    }
-    putLog(793, 'info', '¬')
-    storeCubeSide(evt.device, parent.convertToInteger(evt.value))
+    putLog(1033,'info', pushType.capitalize() + ' button ' + buttonNumber + ' of ' + evt.device)
+    if(logMessage) putLog(1034, 'trace', 'Applying the following changes: ' + logMessage)
+    putLog(1035, 'info', '¬')
 }
 
-def storeCubeSide(singleDevice, priorSide){
-    parent.storeCubeSide(singleDevice.id, priorSide, app.id)
+def getActionMaps(switchAction, buttonNumber, pushType){
+    brightnessMap = getLevelMap(switchAction, 'brightness', buttonNumber, pushType)
+    colorMap = getColorMap(switchAction, buttonNumber, pushType)
+    if(!colorMap) colorTemperatureMap = getLevelMap(switchAction, 'colorTemperature', buttonNumber, pushType)
+    if(!brightnessMap && !colorTemperatureMap && !colorMap) return
+    return parent.combineMaps(colorMap, brightnessMap, colorTemperatureMap, '', '', app.label)
 }
-
-// Sets atomicState.buttonNumber to string of action
-// Currently converts from kkossev's T1 driver to match veeceeoh's Aqara Mi driver
-// Is there a way to determine which driver is used?
-// (0) 90flip
-// (1) 180flip
-// (2) clockwise
-// (3) counterclockwise
-// (4) shake
-def convertDriver(evt, priorSide){
-   // cubeActions = ['shake', 'flip90', 'flip180', 'slide', 'knock', 'clockwise', 'counterClockwise'] // Need to put this in the UI, should be state variable
-    if(!priorSide) {
-        putLog(812, 'warn', 'Prior button not known. If this is not the first run of the app, this indicates a problem.')
-    	return false
-    }
-    
-    eventValue = parent.convertToInteger(evt.value)
-    if(evt.name == 'pushed'){
-        if(eventValue == 1 && priorSide == 6) return 2
-        if(eventValue == 2 && priorSide == 5) return 2
-        if(eventValue == 3 && priorSide == 4) return 2
-        if(eventValue == 4 && priorSide == 3) return 2
-        if(eventValue == 5 && priorSide == 2) return 2
-        if(eventValue == 6 && priorSide == 1) return 2
-        if(eventValue != priorSide) return 1
-    }
-    buttonMap = buildButtonMap()
-    for(int buttonNumber = 1; buttonNumber < buttonMap.size() + 1; buttonNumber++){
-        if(evt.name == buttonMap[buttonNumber - 1].'eventType') return buttonNumber
-    }
-    return false
+def getLevelMap(switchAction, levelType, buttonNumber, pushType){
+    if(switchAction != levelType) return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_' + levelType]) return
+	level = settings['button_' + buttonNumber + '_' + pushType + '_' + levelType + '_level']
+    if(!level) return
+    return [(levelType):level]
 }
-
-def getColorMap(singleDevice, switchAction, buttonNumber){
-    if(switchAction != 'setColor') return
-    hueValue = getHueFromHex(singleDevice, buttonNumber)
-    satValue = getSatFromHex(singleDevice, buttonNumber)
-    if(!hueValue && !satValue) return
-    def hueMap = parent.getNonScheduleLevelMap('hue', hueValue, app.id)
-    def satMap = parent.getNonScheduleLevelMap('sat', satValue, app.id)
-    parent.mergeMapToTable(singleDevice.id, 'state', 'on', app.id)
-    return parent.combineMaps(hueMap, satMap, '', '', '', app.id)
+def getColorMap(switchAction, buttonNumber, pushType){
+    if(switchAction != 'color') return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_color']) return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_color_code']) return
+    def colorMap = [:]
+    def hueLevel = getHueFromHex(settings['button_' + buttonNumber + '_' + pushType + '_color_code'])
+    def saturationLevel = getSatFromHex(settings['button_' + buttonNumber + '_' + pushType + '_color_code'])
+    if(hueLevel) colorMap['hue'] = hueLevel
+    if(saturationLevel) colorMap['saturation'] = saturationLevel
+    if(!colorMap) return
+    return colorMap
 }
-def getHueFromHex(singleDevice, buttonNumber){
-    if(!parent.checkIsColor(singleDevice, app.id)) return
-    colorHex = settings['button_' + buttonNumber + '_color']
-    if(!colorHex) colorHex = '#FF0000'
+def getHueFromHex(colorHex){
+    if(!colorHex) return
     colorRgb = hubitat.helper.ColorUtils.hexToRGB(colorHex)
     colorHsv = hubitat.helper.ColorUtils.rgbToHSV(colorRgb)
     def returnValue = Math.round(colorHsv[0] * 3.6)
-    if(returnValue == 0) returnValue = 1
+    if(!returnValue) returnValue = 1
     return returnValue
 }
-def getSatFromHex(singleDevice, buttonNumber){
-    if(!parent.checkIsColor(singleDevice, app.id)) return
-    colorHex = settings['button_' + buttonNumber + '_color']
-    if(!colorHex) colorHex = '#FF0000'
+def getSatFromHex(colorHex){
+    if(!colorHex) return
     colorRgb = hubitat.helper.ColorUtils.hexToRGB(colorHex)
     colorHsv = hubitat.helper.ColorUtils.rgbToHSV(colorRgb)
     return Math.round(colorHsv[1])
 }
-
-// This is fucked up - returning map, and merging maps
-// SHould just merge it here?
-def getCycleColorMap(singleDevice, switchAction, buttonNumber){
+def getPushBrightenMap(singleDevice, switchAction, buttonNumber, pushType){
+    if(switchAction  != 'brighten' && switchAction != 'dim') return
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_brighten'] && !settings['button_' + buttonNumber + '_' + pushType + '_dim']) return
+    if(pushType != 'push') return
+    brightenLevel = parent._getNextLevelDimmable(singleDevice, switchAction, settings['pushDimmingProgressionSteps'], pushType, app.label)
+    if(!brightenLevel) return
+    return [brightness:brightenLevel]
+}
+def getCycleColorMap(singleDevice, switchAction, buttonNumber, pushType){
     if(switchAction != 'cycleColor') return
-    nextColor = getCycleColorValue(singleDevice, buttonNumber)
-    if(!nextColor) {
-        parent.clearTableByDeviceAndType(singleDevice.id, 'nonSchedule', 'hue', app.id)
-        parent.clearTableByDeviceAndType(singleDevice.id, 'nonSchedule', 'sat', app.id)
+    if(!settings['button_' + buttonNumber + '_' + pushType + '_cycleColor_count']) return
+    nextColor = getCycleColorValue(singleDevice, buttonNumber, pushType)
+    if(!nextColor) return
+    def hueMap = [hue:nextColor]
+    def satMap = [saturation:100]
+    return parent.combineMaps(hueMap, satMap, '', '', '', app.label)
+}
+def getCycleColorValue(singleDevice, buttonNumber, pushType){
+    if(!singleDevice) return
+    colorCount = settings['button_' + buttonNumber + '_' + pushType + '_cycleColor_count']
+    if(!colorCount) return
+    colorCycleAmount = Math.round(360 / colorCount)
+    currentColor = parent.getCurrentLevelFromTable(singleDevice.id, 'hue', app.label)
+    setColor = 1
+    if(currentColor) setColor = currentColor
+    setColor += colorCycleAmount
+    if(setColor > 360) setColor -= 360
+    return setColor
+}
+
+// place holder until I can redo my pico setups to not throw an error
+def buttonHeld(evt){
+}
+
+def buttonReleased(evt){
+    buttonNumber = assignButtonNumber(evt.device, evt.value.toInteger())
+    putLog(1114, 'trace', 'Button ' + buttonNumber + ' of ' + evt.device + ' released')
+    unschedule('runSetProgressiveLevel')
+}
+
+def assignButtonNumber(singleDevice, originalButton){
+    originalButton = originalButton.toInteger()
+    def numberOfButtons = singleDevice.currentValue('numberOfButtons').toInteger()
+    // Treat 2nd button of 2-button Pico as "off" (eg button 5)
+    if(originalButton == 2 && numberOfButtons == 2) return 5
+    if(originalButton == 4 && numberOfButtons == 4) return 5
+    if(originalButton == 3 && numberOfButtons == 4) return 4
+    return originalButton
+}
+
+// This is the schedule function that sets the level for progressive dimming
+def runSetProgressiveLevel(parameters){
+    def singleDevice = settings['outputDevice']?.find { it.id == parameters.deviceId.toString() }
+    if(!singleDevice) return
+    if(!getSetProgressiveLevelDevice(singleDevice, parameters.action)) {
+        putLog(1133, 'trace', 'Function runSetProgressiveLevel returning (no matching device)')
         return
     }
-    def hueMap = parent.getNonScheduleLevelMap('hue', nextColor, app.id)
-    def satMap = parent.getNonScheduleLevelMap('sat',100, app.id)
-    parent.mergeMapToTable(singleDevice.id, 'state', 'on', app.id)
-    return parent.combineMaps(hueMap, satMap, '', '', '', app.id)
+    holdNextLevelSingle(singleDevice, parameters.action)
 }
-def getCycleColorValue(singleDevice, buttonNumber){
-    if(!singleDevice) return
-    if(!parent.checkIsColor(singleDevice, app.id)) return
-    colorCount = settings['button_' + buttonNumber + '_colorCount']
-    if(!colorCount) colorCount = 6
-    firstColor = Math.round(360 / (colorCount * 2))
-    lastColor = 360 - Math.round(360 / (colorCount * 2))
-    currentColor = parent.getCurrentLevelFromTable(singleDevice.id, 'hue', app.id)
-    //if(!hiRezHue) currentColor = Math.round(currentColor * 3.6)
-    if(!parent.checkIsOn(singleDevice, app.id)) return firstColor
-    if(!currentColor) return firstColor
-    if(currentColor >= lastColor){
-        // set white/resume schedule
-        return false
+
+def getSetProgressiveLevelDevice(singleDevice, action){
+    def brightness
+    for(int i = 0; i < buildButtonMap().size(); i++) {
+        if(action == 'dim'){
+            settings['button_' + (i + 1) + '_hold_dim'].each{
+                if (it.id == singleDevice.id) brightness = it
+            }
+        }
+        if(action == 'brighten'){
+            settings['button_' + (i + 1) + '_hold_brighten'].each{
+                if (it.id == singleDevice.id) brightness = it
+            }
+        }
     }
-    lastValue = Math.round(360 / (colorCount * 2))
-    while(lastValue < 360){
-        if((currentColor + 2) < lastValue) return lastValue
-        lastValue += Math.round(360 / colorCount)
+    return brightness
+}
+// Has to be in child app for schedule
+def holdNextLevelMulti(multiDevice, action){
+    if(action != 'dim' && action != 'brighten') return
+
+    multiDevice.each{singleDevice->
+        holdNextLevelSingle(singleDevice, action)
     }
 }
 
-// Return true if disabled
-def getEnvironmentActive(){
-    if(settings['ifMode'] && !settings['ifMode'].contains(location.mode)) return
+// Has to be in child app for schedule
+def holdNextLevelSingle(singleDevice, action){
+    if(!parent.checkIsDimmable(singleDevice, app.label)) return
     
-    if(atomicState.timestampStart && atomicState.timestampStop){
-        if(!parent.checkNowBetweenTimes(atomicState.timestampStart, atomicState.timestampStop, app.id)) return
-    }
+    brightness = parent._getNextLevelDimmable(singleDevice, action, settings['heldDimmingProgressionSteps'], 'hold', app.label)
+    if(!brightness) return
+    brightnessMap = [brightness:brightness]
+    parent.mergeMapToTableSingle(singleDevice, 'nonSchedule', brightnessMap, app.label)
+    parent.setDeviceSingle(singleDevice, 'pico', app.id, app.label)
 
-    if(settings['personHome']){
-        if(!parent.checkAnyPeopleHome(settings['personHome'], app.id)) return
-    }
-    if(settings['personNotHome']){
-        if(!parent.checkAllPeopleNotHome(settings['personNotHome'], app.id)) return
-    }
+    if(brightness == 100 && action == 'brighten') return
+    if(brightness == 1 && action == 'dim') return
+    
+    parameters = [deviceId: singleDevice.id, action: action]
+    setScheduleEvent(parent.CONSTProgressiveDimmingDelayTimeMillis(), '', 'runSetProgressiveLevel', parameters, false)
+}
 
-    return true
+def getDevices(){
+    return settings['outputDevice']
+}
+
+def refreshScheduleTime(){        // Entry point for the nightly job (a scheduled call starts with no thisAppType)
+    thisAppType = 'pico'
+    setScheduleTime()
+}
+
+def subscribeDevices(){
+    unsubscribe()
+    subscribe(settings['inputDevice'], 'pushed', buttonPushed)
+    subscribe(settings['inputDevice'], 'held', buttonPushed)
+    subscribe(settings['inputDevice'], 'released', buttonReleased)
+    subscribe(location, 'mode', setEnvironmentActive)
+    subscribe(settings['ifPersonHome'], 'presence', setEnvironmentActive)
+    subscribe(settings['ifPersonNotHome'], 'presence', setEnvironmentActive)
+    //subscribe(location, 'systemStart', handleSystemBoot)
+    //subscribe(location, 'timeZone', handleTimezone)
+    return
 }
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                         Begin common functions.                          */
+/*                               End logic.                                 */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                         Begin common functions.                          */
+/*                               End logic.                                 */
 /*                                                                          */
 /* ************************************************************************ */
 
 /* ************************************************************************ */
 /*                                                                          */
-/*                         Begin common functions.                          */
+/*                               End logic.                                 */
 /*                                                                          */
 /* ************************************************************************ */
 
@@ -947,9 +1233,9 @@ def getEnvironmentActive(){
 
 // Not used by schedule or sensor (yet)
 // Needs to be moved back into non-shared
-def buildActionMap(thisType){
-    if(thisType == 'schedule') return
-    if(thisType == 'sensor') return
+def buildActionMap(thisAppType){
+    if(thisAppType == 'schedule') return
+    if(thisAppType == 'sensor') return
 
     return [['action':'on', 'actionText':'turn on', 'descriptionActive':'Turns on', 'description': 'Turn on', 'type':'on', 'defaultButton':1, 'advanced':false],
         ['action':'off', 'actionText':'turn off', 'descriptionActive':'Turns off', 'description': 'Turn off', 'type':'on', 'defaultButton':5, 'advanced':false],
@@ -957,9 +1243,9 @@ def buildActionMap(thisType){
         ['action':'dim', 'actionText':'dim', 'descriptionActive':'Dims', 'description': 'Dim', 'type':'dim', 'defaultButton':4, 'advanced':false],
         ['action':'toggle', 'actionText':'toggle', 'descriptionActive':'Toggles', 'description': 'Toggle', 'type':'other', 'defaultButton':3, 'advanced':false],
         ['action':'resume', 'actionText':'resume schedule', 'descriptionActive':'Resumes schedule (if none, turn off)', 'description': 'Resume schedule (if none, turn off)', 'type':'other', 'advanced':true],
-        ['action':'setBrightness', 'actionText':'set brightness', 'descriptionActive':'Sets brightness', 'description': 'Set brightness', 'type':'other', 'advanced':true],
-        ['action':'setTemp', 'actionText':'set color temperature', 'descriptionActive':'Sets color temperature', 'description': 'Set color temperature', 'type':'other', 'advanced':true],
-        ['action':'setColor', 'actionText':'set color', 'descriptionActive':'Sets color', 'description': 'Set color', 'type':'other', 'advanced':true],
+        ['action':'brightness', 'actionText':'set brightness', 'descriptionActive':'Sets brightness', 'description': 'Set brightness', 'type':'other', 'advanced':true],
+        ['action':'colorTemperature', 'actionText':'set color temperature', 'descriptionActive':'Sets color temperature', 'description': 'Set color temperature', 'type':'other', 'advanced':true],
+        ['action':'color', 'actionText':'set color', 'descriptionActive':'Sets color', 'description': 'Set color', 'type':'other', 'advanced':true],
         ['action':'cycleColor', 'actionText':'cycle through colors', 'descriptionActive':'Cycles through colors', 'description': 'Cycle through colors', 'type':'other', 'advanced':true]]
 }
                                      
@@ -983,6 +1269,11 @@ def displayLabel(text, width = 12){
     paragraph('<div style="background-color:#DCDCDC"><b>' + text + '</b></div>', width:width)
 }
 
+def displayMessage(infoText = '', warningText = '', errorText = '', noDisplayIcon = null, width=12){
+    if(infoText) displayInfo(infoText, noDisplayIcon, width)
+    if(warningText) displayWarning(warningText, noDisplayIcon, width)
+    if(errorText) displayError(errorText, noDisplayIcon, width)
+}
 
 def displayInfo(text, noDisplayIcon = null, width=12){
     if(!text) return
@@ -996,13 +1287,6 @@ def displayInfo(text, noDisplayIcon = null, width=12){
     text = ''
 }
 
-def displayError(text, noDisplayIcon = null, width=12){
-    if(!text) return
-    if(noDisplayIcon) paragraph('<div style="background-color:Bisque">' + text + '</div>', width:width)
-    if(!noDisplayIcon) paragraph('<div style="background-color:Bisque">' + errorIcon  + ' ' + text + '</div>', width:width)
-    errorMessage = ''
-}
-
 def displayWarning(text, noDisplayIcon = null, width=12){
     if(!text) return
     if(noDisplayIcon) paragraph('<div style="background-color:LemonChiffon">' + text + '</div>', width:width)
@@ -1010,49 +1294,100 @@ def displayWarning(text, noDisplayIcon = null, width=12){
     warningMessage = ''
 }
 
+def displayError(text, noDisplayIcon = null, width=12){
+    if(!text) return
+    if(noDisplayIcon) paragraph('<div style="background-color:Bisque">' + text + '</div>', width:width)
+    if(!noDisplayIcon) paragraph('<div style="background-color:Bisque">' + errorIcon  + ' ' + text + '</div>', width:width)
+    errorMessage = ''
+}
+
 def highlightText(text, width=12){
     if(!text) return
     return '<div style="background-color:Wheat">' + text + '</div>'
 }
 
-def addFieldName(text, fieldName){
-    if(!fieldName) return
-    if(getLogLevel() != 5) return text
-    return text + ' [' + fieldName + ']'
+def addFieldName(fieldTitle, fieldName){
+    if(!fieldName) return fieldTitle
+    if(getLogLevel() != 6) return fieldTitle
+    return fieldTitle + ' [' + fieldName + ']'
 }
                                      
 def displayNameOption(){
-    displayNameOptionComplete()
-    displayNameOptionIncomplete()
-}
-def displayNameOptionComplete(){
-    if(!app.label) return
-    displayLabel(thisDescription.capitalize() + ' name:',2)
-    label title: '', required: false, width: 10, submitOnChange:true
-}
-def displayNameOptionIncomplete(){
-    if(app.label) return
-    fieldTitle = 'Set name for this ' + thisDescription + ' setup:'
-    displayLabel(highlightText(fieldTitle))
-    label title: '', width:12, submitOnChange:true
-    displayInfo('Name this ' + thisDescription + ' setup. Each ' + thisDescription + ' setup must have a unique name.')
+    def complete = 'complete'
+	if(!app.label) complete = 'incomplete'
+    fieldTitle = fieldTitles()['name'][complete]
+    if(complete == 'incomplete') fieldTitle = highlightText(fieldTitle)
+    def labelWidth = 12
+    def fieldWidth = 12
+    if(complete == 'complete') labelWidth = 2
+    if(complete == 'complete') fieldWidth = 10
+    displayLabel(fieldTitle,labelWidth)
+    label title: '', required: false, width: fieldWidth, submitOnChange:true
+    if(complete == 'incomplete') displayInfo(messages()['name'][0])
 }
 
-//So many custom options per app.... Either pass params, or move to non-shared
-def displayControllerOption(){
-    if(thisType == 'schedule') return
-    if(thisType == 'sensor' && !sensorMapEntry) return
+def displayAdvancedOption(){
+    if(thisAppType == 'pico' && !settings['inputDevice']) return
+    if(thisAppType == 'pico' && !settings['customActionsSetup'] && !settings['advancedSetup']) return
+    if(thisAppType == 'cube' && !settings['inputDevice']) return
+    if(thisAppType == 'cube' && !settings['customActionsSetup'] && !settings['advancedSetup']) return
+    if(thisAppType != 'sensor' && !settings['outputDevice']) return
+    if(thisAppType == 'schedule'){
+        if(!ttime['start']['valid']) return
+        if(!ttime['stop']['valid']) return
+    }
+    if(anyErrors) return
+    
+    fieldName = 'advancedSetup'
+    
+    complete = 'complete'
+	if(settings[fieldName]) complete = 'incomplete'
+    fieldTitle = fieldTitles()[fieldName][complete]
+    
+    displayBoolField(fieldName, fieldTitle[0], fieldTitle[1], false)
+}
+
+def displayInputDeviceOption(){
     if(!app.label) return
-    fieldName = 'controllerDevice'
-    resetControllerDevices(fieldName)
-    fieldOptions = ''
-    if(state['controllerButtonValue'] == null) state['controllerButtonValue'] = true
-    if(state['controllerButtonValue']){
-        fieldOptions = controllerDeviceOptions
+    if(thisAppType == 'schedule') return
+    if(thisAppType == 'sensor' && !sensorMapEntry) return
+    
+    def fieldName = 'inputDevice'
+    def complete = 'complete'
+	if(!settings[fieldName]) complete = 'incomplete'
+
+    def fieldTitles = fieldTitles()[fieldName][complete]
+    if(thisAppType == 'sensor'){
+    	fieldTitle = fieldTitles[0]
+        if(complete == 'complete' && settings[fieldName].size() > 1) fieldTitle = fieldTitles[3]
+    }
+    if(thisAppType == 'pico'){
+    	fieldTitle = fieldTitles[1]
+        if(complete == 'complete' && settings[fieldName].size() > 1) fieldTitle = fieldTitles[4]
+    }
+    if(thisAppType == 'cube'){
+    	fieldTitle = fieldTitles[2]
+        if(complete == 'complete' && settings[fieldName].size() > 1) fieldTitle = fieldTitles[5]
+    }
+    
+    def messages = messages()[fieldName]
+    if(thisAppType == 'pico' && complete == 'incomplete') displayInfo(messages[0])
+    
+    // Move to another function (return fieldOptions?)
+    // This changes fieldName, must come after fieldTitle and messages are set
+    def fieldOptions = ''
+    resetInputDevices(fieldName)
+    if(state['inputDeviceFilterValue'] == null) state['inputDeviceFilterValue'] = true
+    useFilteredinputDeviceList = false
+    if(state['inputDeviceFilterValue'] && (inputDeviceOptions || parent.getDeviceList())) useFilteredinputDeviceList = true
+    if(useFilteredinputDeviceList) resetInputDevices(fieldName)
+    if(!useFilteredinputDeviceList) syncInputDeviceIds(fieldName)
+    if(useFilteredinputDeviceList){
+        fieldOptions = inputDeviceOptions
         if(parent.getDeviceList() && !fieldOptions) return
     }
     if(fieldOptions) {
-        fieldName += 'Id'
+    	fieldName += 'Id'
         newValue = []
         if(fieldOptions.size() == 1) {
             app.updateSetting(fieldName, [type: 'enum', value: fieldOptions.keySet()])
@@ -1060,125 +1395,367 @@ def displayControllerOption(){
         }
     }
     
-    displayControllerOptionComplete(fieldName, fieldOptions)
-    displayControllerOptionIncomplete(fieldName, fieldOptions)
-}
-def displayControllerOptionComplete(fieldName, fieldOptions){
-    if(!settings[fieldName]) return
-    if(thisType == 'cube') fieldTitle = 'MagicCube'
-    if(thisType == 'pico') fieldTitle = 'Pico controller'
-    if(thisType == 'sensor') fieldTitle = 'Sensor'
-    if(settings[fieldName].size() > 1) fieldTitle += 's:'
     capability = 'capability.pushableButton'
-    if(thisType == 'sensor') capability = 'capability.' + sensorMapEntry.'capability'
-    if(fieldOptions) displaySelectField(fieldName, fieldTitle, fieldOptions, true, true, 'controllerButton')
-    if(!fieldOptions) displayDeviceSelectField(fieldName, fieldTitle, capability, true, 'controllerButton')
+    if(thisAppType == 'sensor') capability = 'capability.' + sensorMapEntry.'capability'
+    if(fieldOptions) displaySelectField(fieldName, fieldTitle, fieldOptions, true, true, 'inputDeviceFilter')
+    if(!fieldOptions) displayDeviceSelectField(fieldName, fieldTitle, capability, true, 'inputDeviceFilter')
+    
+    if(thisAppType == 'pico' && complete == 'complete') displayInfo(messages[1])
 }
-def displayControllerOptionIncomplete(fieldName, fieldOptions){
-    if(settings[fieldName]) return
-    if(thisType == 'pico') displayInfo('Select which Lutron Caseta(s) and/or Pico(s) to control. You can select multiple devices, but all should have the same number of buttons.')
-    if(fieldOptions) displayInfo('If you don\'t see the device you want, make sure you have it selected in the Master app.')
-    if(thisType == 'pico') fieldTitle = 'Select button device(s) to setup:'
-    if(thisType == 'cube') fieldTitle = 'Select MagicCube(s) to setup:'
-    if(thisType == 'sensor') fieldTitle = 'Select sensor(s) to setup:'
-    capability = 'capability.pushableButton'
-    if(thisType == 'sensor') capability = 'capability.' + sensorMapEntry.'capability'
-    if(fieldOptions) displaySelectField(fieldName, fieldTitle, fieldOptions, true, true, 'controllerButton')
-    if(!fieldOptions) displayDeviceSelectField(fieldName, fieldTitle, capability, true, 'controllerButton')
+def setInputDeviceById(deviceIdName, deviceName, capability){
+    app.removeSetting(deviceName)
+    if(!settings[deviceIdName]) return
+    if(!(parentDeviceList = parent.getDeviceList())) return
+    newVar = []
+    settings[deviceIdName].each{deviceId->
+        foundDevice = parentDeviceList.find{it.id == deviceId}
+        // Not in the Master app's list: keep the device already selected here (so its name stays available)
+        if(!foundDevice) foundDevice = settings[deviceName]?.find{it.id == deviceId}
+        if(foundDevice) newVar.add(foundDevice)
+    }
+    if(newVar) app.updateSetting(deviceName, [type: 'capability.' + capability, value: newVar])
 }
-def controllerOptionProcessParentDeviceList(capability){
+def syncInputDeviceIds(deviceName){
+    if(!deviceName) return
+    idName = deviceName + 'Id'
+    if(!settings[deviceName]){
+        if(settings[idName]) app.removeSetting(idName)
+        return
+    }
+    deviceIds = settings[deviceName].collect{it.id}
+    if(deviceIds.toSet() != (settings[idName] ?: []).toSet()) app.updateSetting(idName, [type: 'enum', value: deviceIds])
+}
+
+def displayOutputDeviceOption(){
+    if(thisAppType != 'schedule' && !inputDevice) return
+    if(anyErrors) return
+    
+    def fieldName = 'outputDevice'
+    
+    def complete = 'complete'
+	if(!settings[fieldName]) complete = 'incomplete'
+    
+    def fieldTitle = fieldTitles()[fieldName][complete][0]
+    def message = ''
+    if(thisAppType == 'sensor' && settings['inputDevice'].size() == 1) fieldTitle = fieldTitles()[fieldName][complete][1]
+    if(thisAppType == 'sensor' && settings['inputDevice'].size() > 1) fieldTitle = fieldTitles()[fieldName][complete][2]
+    if(thisAppType == 'sensor' && sensorMapEntry.'type' == 'bool') message = messages()[fieldName][0].replace('{start}',sensorMapEntry.'start').replace('{stop}',sensorMapEntry.'stop')
+
+    capabilitiesType = 'switch'
+    if(state['outputDeviceFilterValue'] == 1) capabilitiesType = 'switchLevel'
+    if(state['outputDeviceFilterValue'] == 2) capabilitiesType = 'colorMode'
+    
+    displayInfo(message)                                                                                                                      
+    displayDeviceSelectField(fieldName, fieldTitle, 'capability.' + capabilitiesType, true, 'outputDeviceFilter')
+}
+def inputDeviceOptionProcessParentDeviceList(capability){
     if(!allDeviceOptions) return
     if(!capability) return
-    controllerList = [:]
+    inputDeviceList = [:]
     //fullList = [:]
     allDeviceOptions.each{singleDevice->
         if(singleDevice.hasCapability(capability.capitalize())){
-            controllerMatch = controllerOptionProcessParentDeviceListMatch(singleDevice)
-            if(controllerMatch) controllerList.put([singleDevice.'id', getDeviceName(singleDevice)])    // This confirmed works
-            //if(!controllerMatch) fullList.put([singleDevice.'id', getDeviceName(singleDevice)])
+            inputDeviceMatch = inputDeviceOptionProcessParentDeviceListMatch(singleDevice)
+            if(inputDeviceMatch) inputDeviceList.put([singleDevice.id, getDeviceName(singleDevice)])    // This confirmed works
+            //if(!inputDeviceMatch) fullList.put([singleDevice.'id', getDeviceName(singleDevice)])
         }
     }
-    if(settings['controllerDeviceId']){
-        settings['controllerDeviceId'].each{controllerDeviceIdValue->
-            if(!controllerList.containsKey(controllerDeviceIdValue)){
-                controllerList.put([controllerDeviceIdValue, 'test'])
+    if(settings['inputDeviceId']){
+        settings['inputDeviceId'].each{inputDeviceIdValue->
+            if(!inputDeviceList.containsKey(inputDeviceIdValue)){
+                // Not in the Master app's list, so the name comes from the device already selected here
+                missingDevice = settings['inputDevice']?.find{it.id == inputDeviceIdValue}
+                missingDeviceName = inputDeviceIdValue
+                if(missingDevice) missingDeviceName = getDeviceName(missingDevice)
+
+                inputDeviceList.put([inputDeviceIdValue, missingDeviceName + ' (not selected in Master app)'])
             }
         }
     }
-    if(!controllerList) return
-    return controllerList.sort{it.value.toLowerCase()}
+    if(!inputDeviceList) return
+    return inputDeviceList.sort{it.value.toLowerCase()}
 }
-
-def displayAdvancedOption(){
-    if((thisType == 'pico' || thisType == 'magicCube') && !settings['controllerDevice']) return
-    if(thisType != 'sensor' && !settings['controlDevice']) return
-    if(anyErrors) return        // Only pico or cube
-    fieldName = 'advancedSetup'
-    if((thisType != 'schedule' && thisType != 'sensor') && !controllerDevice && !settings[fieldName]) return        // schedule doesn't have controllerDevice, and sensor needs advanced before controllerDevice
-    if(!settings['customActionsSetup'] && !settings[fieldName] && (thisType == 'pico' || thisType == 'cube')) return
-    if(thisType != 'sensor' && !settings['controlDevice']) return
-    if(thisType == 'schedule'){
-        if(!validateTimes('start')) return
-        if(!validateTimes('stop')) return
-        if(!settings['actionStart']) return
-        if(!settings['actionStop']) return
-    }
+def displayScheduleSection(){
+    if(thisAppType != 'schedule' && !inputDevice) return
+    if(thisAppType != 'schedule' && !settings['advancedSetup']) return
+    // if pico or cube, and !checkAnyDeviceSet, return
     
-    displayAdvancedOptionEnabled(fieldName)
-    displayAdvancedOptionDisabled(fieldName)
+    def fieldName = 'schedule'
+    
+    def complete = 'complete'
+	if(!settings['startTimeType'] || !settings['stopTimeType']) complete = 'incomplete'
+
+    def hidden = true
+    if(complete == 'incomplete') hidden = false
+    if(!ttime['start']['valid']) hidden = false
+    if(!ttime['stop']['valid']) hidden = false
+    if(thisAppType != 'schedule' && settings['startTime'] && settings['startTime'] == settings['stopTime']) hidden = false
+    
+    def message = ''
+    def error = ''
+    if(thisAppType != 'schedule' && !settings['startTimeType'] && ttime['start']['valid'] && ttime['stop']['valid'] && 
+       !settings['days']  && !settings['includeDates'] && !settings['excludeDates']) message = messages()[fieldName][0]
+// Message 2 will wipe out message 1
+    if(thisAppType == 'schedule' && ttime['start']['dateTime'] && ttime['stop']['dateTime'] && ttime['start']['dateTime'] > ttime['stop']['dateTime']) message = messages()[fieldName][1].replace('{hours}',Math.round((ttime['stop']['dateTime'] + parent.CONSTDayInMilli() - ttime['start']['dateTime']) / parent.CONSTHourInMilli()).toString())
+    if(settings['days'] || settings['includeDates'] || settings['excludeDates']) message = messages()[fieldName][2]
+    if(thisAppType != 'schedule' && settings['startTime'] && settings['startTime'] == settings['stopTime']) error = messages()[fieldName][3].replace('dateTime',Math.round((ttime['stop']['dateTime'] + parent.CONSTDayInMilli() - ttime['stop']['dateTime']) / parent.CONSTHourInMilli()).toString())
+    
+    if(thisAppType != 'schedule') section(){}
+    sectionTitle = [getTimeSectionTitle(fieldName,'start'),getTimeSectionTitle(fieldName,'stop')].join('<br>')
+
+    section(hideable: true, hidden: hidden, sectionTitle){
+        displayInfo(error)
+        if(thisAppType != 'schedule') displayInfo(message)
+        displayTimeTypeOption('start')
+        displayTimeOption('start')
+        displaySunriseTypeOption('start')
+        displaySunriseOffsetOption('start')
+        displayTimeTypeOption('stop')
+        displayTimeOption('stop')
+        displaySunriseTypeOption('stop')
+        displaySunriseOffsetOption('stop')
+        if(thisAppType == 'schedule') displayInfo(message)
+    }
+    displayDaysAndDatesSection(thisAppType)
 }
-def displayAdvancedOptionEnabled(fieldName){
-    if(!settings[fieldName]) return
-    def fieldTitleTrue = 'Showing advanced setup.'
-    displayBoolField(fieldName, fieldTitleTrue, fieldTitleFalse, false)
-}
-def displayAdvancedOptionDisabled(fieldName){
-    if(settings[fieldName]) return
-    def fieldTitleTrue = 'Keeping it simple.'
-    def fieldTitleFalse = 'Click to show advanced setup.'
-    displayBoolField(fieldName, fieldTitleTrue, fieldTitleFalse, false)
+def getTimeSectionTitle(fieldName,startType){
+    def sectionTitle = sectionTitles(startType)[fieldName]
+    def time = settings[startType + 'Time']
+    def timeType = settings[startType + 'TimeType']
+    def sunType = settings[startType + 'TimeSunType']
+    def offset = settings[startType + 'TimeSunOffset']
+    
+    if(!settings['startTimeType'] && !settings['stopTimeType']) return sectionTitle[0]	// Click to set
+    if(settings['startTime'] && settings['stopTime'] && settings['startTime'] == settings['stopTime']) return sectionTitle[1]	// Always
+    if(startType == 'stop' && timeType == 'none') return sectionTitle[2] 	// No end
+    if(timeType == 'time'){
+    	if(time) return sectionTitle[3].replace('{dateTime}',Date.parse("yyyy-MM-dd'T'HH:mm:ss", settings[startType + 'Time']).format('h:mm a', location.timeZone))		// At {time}
+        return sectionTitle[4]		// At a specific time
+    }
+    if(timeType in ['sunrise','sunset']){
+    	if(!sunType)  return sectionTitle[5]		// Based on sunrise/set
+        if(sunType == 'at') return sectionTitle[6]	// At sunrise/set
+        if(!offset) return sectionTitle[7]	//before/after sunrise/set
+        if(!ttime[startType]['valid']) return sectionTitle[8]
+        return sectionTitle[9].replace('{sunrise}', getSunriseTime(settings[startType + 'TimeType'], settings[startType + 'TimeSunOffset'], settings[startType + 'TimeSunType']))
+    }
+    return ''
 }
 
-def displayControlDeviceOption(){
-    if(thisType == 'sensor' && !settings['controllerType']) return
-    if(thisType != 'schedule' && !controllerDevice) return        // Can't be settings because... Hubitat is retarded and doesn't update the settings variable with app.updateSettings
-    if(anyErrors) return
-    fieldName = 'controlDevice'
-    displayControlDeviceOptionComplete(fieldName)
-    displayControlDeviceOptionIncomplete(fieldName)
-    if(thisType == 'sensor' && sensorMapEntry.'type' == 'bool') displayInfo('Note the sensor routine starts with "' + sensorMapEntry.'start' + '" and stops with "' + sensorMapEntry.'stop' + '". It will only run if the prior instance has stopped.')
-}
-def displayControlDeviceOptionComplete(fieldName){
-    if(!settings[fieldName]) return
-    fieldTitle = 'Device to control:'
-    if(settings[fieldName].size() > 1) fieldTitle = 'Devices to control:'
-    capabilitiesType = 'switch'
-    if(state['controlButtonValue'] == 1) capabilitiesType = 'switchLevel'
-    if(state['controlButtonValue'] == 2) capabilitiesType = 'colorMode'
+def displayTimeTypeOption(startType){
+    if(thisAppType == 'schedule' && startType == 'stop' && !ttime['start']['dateTime']) return
+    if(thisAppType != 'schedule' && startType == 'stop' && !ttime['start']['valid']) return
 
-    displayDeviceSelectField(fieldName, fieldTitle, 'capability.' + capabilitiesType, true, 'controlButton')
-}
-def displayControlDeviceOptionIncomplete(fieldName){
-    if(settings[fieldName]) return
-    fieldTitle = 'Select all device(s) to control with the ' + thisDescription + ':'
-    if(thisType == 'sensor' && settings['controllerDevice'].size() == 1) fieldTitle = 'Select all device(s) to control with the sensor:'
-    if(thisType == 'sensor' && settings['controllerDevice'].size() > 1) fieldTitle = 'Select all device(s) to control with the sensors:'
-    capabilitiesType = 'switch'
-    if(state['controlButtonValue'] == 1) capabilitiesType = 'switchLevel'
-    if(state['controlButtonValue'] == 2) capabilitiesType = 'colorMode'
+    def fieldName = 'timeType'
+    
+    def complete = 'complete'
+	if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+    
+    replaceText = startType
+    //if(startType == 'stop') replaceText += 'p'
+    def labelText = ''
+    if(startType == 'start' && (!ttime['start']['valid'] || !settings['startTimeType'])) labelText = ''
+    if(!ttime[startType]['valid']) labelText = fieldLabels()[fieldName][0].replace('{startType}',replaceText)
 
-    displayDeviceSelectField(fieldName, fieldTitle, 'capability.' + capabilitiesType, true, 'controlButton')
+    def fieldTitle = fieldTitles(startType)[fieldName][complete][0]
+    if(complete == 'incomplete' && startType == 'stop' && thisAppType == 'schedule') fieldTitle = fieldTitles(startType)[fieldName][complete][1]
+    if(complete == 'incomplete' && startType == 'stop' && thisAppType != 'schedule') fieldTitle = fieldTitles(startType)[fieldName][complete][2]
+
+   	def warning = ''
+    def message = ''
+    if(!ttime['start']['valid']) labelText = fieldLabels()[fieldName][1].replace('{startType}',startType)
+    if(!validateSunriseMinutes(startType)) warning = messages(startType)[fieldName][0].replace('{hours}',Math.round(settings[startType + 'TimeSunOffset'] / 60).toString())
+    
+    if(startType == 'stop') replaceText += 'p'
+    if(!settings['startTimeType']) message = messages(startType)[fieldName][1]
+    
+    fieldEnum = getTimeTypeEnumOptions(startType)
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    
+    displayLabel(labelText)
+    displayWarning(warning)
+	input startType + fieldName.capitalize(), 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(startType), options: fieldEnum, submitOnChange:true
+    displayInfo(message)
+}
+def getTimeTypeEnumOptions(startType){
+    if(startType == 'start') return ['time':'Start at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
+    if(thisAppType == 'schedule') return ['none':'Don\'t stop', 'time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
+    return ['time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
+
+}
+
+def displayTimeOption(startType){
+    if(settings[startType + 'TimeType'] != 'time') return
+    if(startType == 'stop' && settings['stopTimeType'] == 'none') return
+    if(startType == 'stop' && !ttime['start']['valid']) return
+    
+    def fieldName = 'time'
+    
+    def complete = 'complete'
+	if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+
+    def fieldTitle = fieldTitles(startType)[fieldName][complete]
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    def message = ''
+    if(!settings[startType + fieldName.capitalize()]) message = messages(startType)[fieldName]
+    
+    input startType + fieldName.capitalize(), 'time', title: fieldTitle, width: getTypeOptionWidth(startType), submitOnChange:true
+    displayInfo(message)
+}
+
+def displaySunriseTypeOption(startType){
+    if(!['sunrise','sunset'].contains(settings[startType + 'TimeType'])) return
+    if(startType == 'stop' && !ttime['start']['valid']) return
+    
+    def fieldName = 'timeSunType'
+    
+    def complete = 'complete'
+	if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+    
+    fieldEnum = ['at':'At ' + settings[startType + 'TimeType'], 'before':'Before ' + settings[startType + 'TimeType'], 'after':'After ' + settings[startType + 'TimeType']]
+    def fieldTitle = fieldTitles(startType)[fieldName][complete]
+    def message = messages(startType)[fieldName]
+    if(complete == 'complete') {
+        fieldTitle = fieldTitle.replace('{sunrise}',getSunriseTime(settings[startType + 'TimeType']))
+        message = message.replace('{sunrise}',getSunriseTime(settings[startType + 'TimeType']))
+    }
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    
+    input startType + fieldName.capitalize(), 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(startType), options: fieldEnum, submitOnChange:true
+    if(complete == 'incomplete') displayInfo(message)
+}
+// Need to add support for different "units" (seconds, minutes, hours)
+def displaySunriseOffsetOption(startType){
+    if(!['sunrise','sunset'].contains(settings[startType + 'TimeType'])) return
+    if(startType == 'stop' && !ttime['start']['valid']) return
+    if(!['before','after'].contains(settings[startType + 'TimeSunType'])) return
+    
+    def fieldName = 'timeSunOffset'
+    
+    def complete = 'complete'
+	//if(!settings[startType + fieldName.capitalize()]) complete = 'incomplete'
+    
+    def fieldTitle = fieldTitles(startType)[fieldName][complete]
+    fieldTitle = addFieldName(fieldTitle, startType + fieldName.capitalize())
+    def message = messages(startType)[fieldName]
+    
+    input startType + fieldName.capitalize(), 'number', title: fieldTitle, width: getTypeOptionWidth(startType), submitOnChange:true
+    if(!settings[startType + fieldName.capitalize()]) displayInfo(message)
+    if(settings[startType + fieldName.capitalize()] && !validateSunriseMinutes(startType)) displayWarning(message)
+}
+
+def fieldTitles(startType = ''){
+    def map = [:]
+	map['name'] = [
+        complete:thisAppType.capitalize() + ' name:',
+        incomplete:'Set name for this ' + thisAppType + ' setup:'
+        ]
+    map['advancedSetup'] = [
+            complete:['Keeping it simple.',
+                      'Click to show advanced setup.'],
+            incomplete:['Showing advanced setup.',
+                        '']
+            ]
+    map['inputDevice'] = [
+        complete:['Sensor', 'Pico controller', 'MagicCube', 
+                  'Sensors', 'Pico controllers', 'MagicCubes'],
+        incomplete:['Select sensor(s) to setup:',
+                    'Select button device(s) to setup:',
+                    'Select MagicCube(s) to setup:']
+        ]
+    map['outputDevice'] = [
+        complete:['Device to control:','Devices to control:'],
+        incomplete:['Select all device(s) to control with the ' + thisAppType + ':',
+                    'Select all device(s) to control with the sensor:',
+                    'Select all device(s) to control with the sensors:']
+        ]
+// options should be 'Start/Stop', and nothing else?
+    map['timeType'] = [
+        complete:[startType.capitalize() + ' time:'],
+        incomplete:[startType.capitalize() + ' time?',
+                    startType.capitalize() + ' time? (Select "Don\'t stop" for none)',
+                    startType.capitalize() + ' time? (Required with Start time.)']
+        ]
+// timeType options should be in time
+    map['time'] = [
+        complete:startType.capitalize() + ' time:',
+        incomplete:startType.capitalize() + ' time:'
+        ]
+    map['timeSunType'] = [
+        complete:'At, before or after ' + settings[startType + 'TimeType'] + ' ({sunrise})',
+        incomplete:'At, before or after ' + settings[startType + 'TimeType'] + ' ({sunrise})'
+        ]
+    map['timeSunOffset'] = [
+        complete:'Minutes ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ':',
+        Incomplete:'Minutes ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ':'
+    	]
+    return map
+}
+def fieldLabels(){
+    def map = [:]
+    map['timeType'] = [
+        'Schedule {startType}', 
+        'Schedule {startType}ing time'
+        ]
+    return map
+}
+
+def sectionTitles(startType = ''){
+    def map = [:]
+    def startTypeText = startType.capitalize()
+    if(startType == 'stop') startTypeText += 'p'
+    def setTime = ''
+    def timeType = ''
+    def sunType = ''
+    def offset = ''
+    if(settings[startType + 'Time']) setTime = settings[startType + 'Time']
+    if(settings[startType + 'TimeType']) timeType = settings[startType + 'TimeType']
+    if(settings[startType + 'TimeSunType']) sunType = settings[startType + 'TimeSunType']
+    if(settings[startType + 'TimeSunOffset']) offset = settings[startType + 'TimeSunOffset']
+    map['schedule'] = []
+    map['schedule'] = ['Click to set with schedule (Optional)',
+                       '<b>Always</b>',
+                       '<b>No end</b>',
+                       '<b>' + startTypeText + 'ing: At {dateTime}</b>',
+                       '<b>' + startTypeText + 'ing: At a specific time</b>',
+                       '<b>Based on ' + timeType + '</b>',
+                       '<b>' + startTypeText + 'ing: At ' + sunType + '</b>',
+                       '<b>' + startTypeText + 'ing: ' + sunType.capitalize() + ' ' + timeType + '</b>',
+                       '<b>' + startTypeText + 'ing: ' + offset + ' minutes ' + sunType + ' ' + timeType + '</b>',
+                       '<b>' + startTypeText + 'ing: ' + offset + ' minutes ' + sunType + ' ' + timeType + ' ({sunrise})</b>']
+    return map
+}
+def messages(startType = ''){
+    def map = [:]
+	map['name'] = [
+            'Name this ' + thisAppType + ' setup. Each ' + thisAppType + ' setup must have a unique name.'
+            ]
+    map['inputDevice'] = ['Select which Lutron Caseta(s) and/or Pico(s) to control. You can select multiple devices, but all should have the same number of buttons.',
+                          'If you don\'t see the device you want, make sure you have it selected in the Master app.']
+    map['outputDevice'] = ['Note the sensor routine starts with "{start}" and stops with "{stop}". It will only run if the prior instance has stopped.',
+                      'Select all device(s) to control with the sensor:',
+                           'Select all device(s) to control with the sensors:']
+    map['schedule'] = ['This will limit when this ' + thisAppType + ' is active. You can create another ' + thisAppType + ' "app" to do something else for opposite times/days.',
+                      'Stop time is before start time, which is perfectly fine, but stop time will be assumed to be the next day (i.e. the duration of this schedule will be approximately {hours} hours).',
+                      'Every schedule that starts will stop, even if the stop day falls on a day not permitted. For instance, if scheduled for only Mondays and the stop time falls on the next day, stop actions/levels will still be set.',
+                      'You can\'t have the same time to start and stop.']
+    map['timeType'] = ['Time ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ' is {hours} hours. That\'s probably wrong.',
+                      'Select whether to enter a specific time, or have start time based on sunrise and sunset for the Hubitat location. Required.']
+    map['time'] = 'Enter the time to ' + startType + ' the schedule in "hh:mm AM/PM" format. Midnight is "am", and noon is "pm". Required.'
+    map['timeSunType'] = 'Select whether scheduling starts exactly at ' + settings[startType + 'TimeType'] + ' (currently {sunrise}). To allow entering minutes prior to or after ' + settings[startType + 'TimeType'] + ', select "Before ' + settings[startType + 'TimeType'] + '" or "After ' + settings[startType + 'TimeType'] + '". Required.'
+    map['timeSunOffset'] = 'Enter the number of minutes ' + settings[startType + 'TimeSunType'] + ' ' + settings[startType + 'TimeType'] + ' for schedule to ' + startType + '. Required.'
+    return map
 }
 
 def displayIfModeOption(){
-    if(!controllerDevice && thisType != 'schedule') return        // Can't be settings because... Hubitat is retarded and doesn't update the settings variable with app.updateSettings
-    if(!settings['controlDevice']) return
+    if(thisAppType != 'schedule' && !inputDevice) return        // schedule has no input device
+    if(!settings['outputDevice']) return
     if(!settings['advancedSetup']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if((thisType == 'pico' || thisType == 'cube') && !checkAnyDeviceSet()) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
+    if(thisAppType in ['pico','cube'] && !checkAnyDeviceSet()) return
     if(anyErrors) return
-    if(thisType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
+    if(thisAppType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
     
     fieldName = 'ifMode'
     sectionTitle = 'Click to select with what Mode (Optional)'
@@ -1196,7 +1773,7 @@ def displayIfModeFieldComplete(fieldName){
 }
 def displayIfModeFieldIncomplete(fieldName){
     if(settings[fieldName]) return
-    displayInfo('This will limit the ' + thisDescription + ' from being active to only when Hubitat\'s Mode is as selected. You can create another ' + thisDescription + ' "app" to do something else for other Modes.')
+    displayInfo('This will limit the ' + thisAppType + ' from being active to only when Hubitat\'s Mode is as selected. If the Mode changes while the ' + thisAppType + ' is running, the ' + thisAppType + ' will inactivate. You can create another ' + thisAppType + ' "app" to do something else for other Modes.')
     fieldTitle = 'Only when the Mode is:'
     displayModeSelectField(fieldName, fieldTitle, true, false)
 }
@@ -1204,229 +1781,160 @@ def displayIfModeFieldIncomplete(fieldName){
 def displayPeopleOption(){
 // Use devices selected in Master app
 // Add check for if no presense devices
-    if(!controllerDevice && thisType != 'schedule') return        // Can't be settings because... Hubitat is retarded and doesn't update the settings variable with app.updateSettings
-    if(!settings['controlDevice']) return
+    if(thisAppType != 'schedule' && !inputDevice) return        // schedule has no input device
+    if(!settings['outputDevice']) return
     if(!settings['advancedSetup']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
-    if((thisType == 'pico' || thisType == 'cube') && !checkAnyDeviceSet()) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
+    if(thisAppType in ['pico','cube'] && !checkAnyDeviceSet()) return
     if(anyErrors) return
-    if(thisType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
+    if(thisAppType == 'sensor' && sensorCount == 0) return        // Need to add 'anyErrors' to sensors
 
     List peopleList1=[]
-    settings['personHome'].each{
+    settings['ifPersonHome'].each{
         peopleList1.add(it)
     }
     withPeople = peopleList1.join(', ')
  
     List peopleList2 = []
-    settings['personNotHome'].each{
+    settings['ifPersonNotHome'].each{
         peopleList2.add(it)
     }
     withoutPeople = peopleList2.join(', ')
     
     hidden = true
-    peopleError = compareDeviceLists(personHome, personNotHome)
+    peopleError = compareDeviceLists(settings['ifPersonHome'], settings['ifPersonNotHome'])
     if(peopleError) hidden = false
     
-    if(!settings['personHome'] && !settings['personNotHome']) sectionTitle = 'Click to select with people (Optional)'
-    if(settings['personHome']) sectionTitle = '<b>Only if home: ' + withPeople + '</b>'
-    if(settings['personHome'] && settings['personNotHome']) sectionTitle += '<br>'
-    if(settings['personNotHome']) sectionTitle += '<b>Only if away: ' + withoutPeople + '</b>'
+    def sectionTitle = ''
+    if(!settings['ifPersonHome'] && !settings['ifPersonNotHome']) sectionTitle = 'Click to select with people (Optional)'
+    if(settings['ifPersonHome']) sectionTitle = '<b>Only if home: ' + withPeople + '</b>'
+    if(settings['ifPersonHome'] && settings['ifPersonNotHome']) sectionTitle += '<br>'
+    if(settings['ifPersonNotHome']) sectionTitle += '<b>Only if away: ' + withoutPeople + '</b>'
 
     section(hideable: true, hidden: hidden, sectionTitle){
         if(peopleError) displayError('You can\'t include and exclude the same person.')
-        fieldName = 'personHome'
-        displayPersonHomeComplete(fieldName, 'capability.presenceSensor')
-        displayPersonHomeIncomplete(fieldName, 'capability.presenceSensor')
-        fieldName = 'personNotHome'
-        displayPersonNotHomeComplete(fieldName, 'capability.presenceSensor')
-        displayPersonNotHomeIncomplete(fieldName, 'capability.presenceSensor')
-        if(thisType == 'schedule') displayInfo('Schedules will resume/pause based on people present/away. If requirements are met at start time, any stop actions/levels will be applied.')
+        fieldName = 'ifPersonHome'
+        displayIfPersonHomeComplete(fieldName, 'capability.presenceSensor')
+        displayIfPersonHomeIncomplete(fieldName, 'capability.presenceSensor')
+        fieldName = 'ifPersonNotHome'
+        displayIfPersonNotHomeComplete(fieldName, 'capability.presenceSensor')
+        displayIfPersonNotHomeIncomplete(fieldName, 'capability.presenceSensor')
+        if(thisAppType == 'schedule') displayInfo('Schedules will resume/pause based on people present/away. If requirements are met at start time, any stop actions/levels will be applied.')
     }
 }
-def displayPersonHomeComplete(fieldName, fieldCapability){
+def displayIfPersonHomeComplete(fieldName, fieldCapability){
     if(!settings[fieldName]) return
     fieldTitle = 'Only if home:'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
-def displayPersonHomeIncomplete(fieldName, fieldCapability){
+def displayIfPersonHomeIncomplete(fieldName, fieldCapability){
     if(settings[fieldName]) return
-    if(!settings['personNotHome']) displayInfo('This will limit the ' + thisDescription + ' from being active to only when those selected are home and/or away. They can be combined (as if Person A is home AND Person B is away). You can create another ' + thisDescription + ' "app" to do something else for the opposite.')
+    if(!settings['ifPersonNotHome']) displayInfo('This will limit the ' + thisAppType + ' from being active to only when those selected are home and/or away. They can be combined (as if Person A is home AND Person B is away). You can create another ' + thisAppType + ' "app" to do something else for the opposite.')
     fieldTitle = 'Only if any of these people are home (Optional)'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
-def displayPersonNotHomeComplete(fieldName, fieldCapability){
+def displayIfPersonNotHomeComplete(fieldName, fieldCapability){
     if(!settings[fieldName]) return
     fieldTitle = 'Only if away:'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
-def displayPersonNotHomeIncomplete(fieldName, fieldCapability){
+def displayIfPersonNotHomeIncomplete(fieldName, fieldCapability){
     if(settings[fieldName]) return
     fieldTitle = 'Only if all of these people are not home (Optional)'
     displayDeviceSelectField(fieldName, fieldTitle, fieldCapability, true)
 }
 
-def validateTimes(type){
-    if(type == 'stop' && settings['timeTypeStart'] && !settings['timeTypeStop']) return false
-    if(thisType == 'schedule' && type == 'stop' && settings['timeTypeStop'] == 'none') return true
-    if(settings['timeType' + type.capitalize()] == 'time' && !settings['time' + type.capitalize()]) return false
-    if(settings['timeType' + type.capitalize()] == 'sunrise' && !settings['timeSunType' + type.capitalize()]) return false
-    if(settings['timeType' + type.capitalize()] == 'sunset' && !settings['timeSunType' + type.capitalize()]) return false
-    if(settings['timeSunType' + type.capitalize()] == 'before' && !settings['timeSunOffset' + type.capitalize()]) return false
-    if(settings['timeSunType' + type.capitalize()] == 'after' && !settings['timeSunOffset' + type.capitalize()]) return false
-    if(!validateSunriseMinutes(type)) return false
-    return true
-}
+    def checkTimeComplete(startType){
+        if(thisAppType != 'schedule' && !settings[startType + 'TimeType']) return true
+        if(thisAppType == 'schedule' && !settings[startType + 'TimeType']) return false
+        if(startType == 'stop' && settings[startType + 'TimeType'] == 'none') return true
+        if(thisAppType != 'schedule' && startType == 'start' && settings[startType + 'TimeType'] == 'none') return true
+        if(settings[startType + 'TimeType'] == 'time' && settings[startType + 'Time'] != null) return true
+        if(settings[startType + 'TimeType'] == 'time') return false
+        if(settings[startType + 'TimeType'] in ['sunrise','sunset'] && !settings[startType + 'TimeSunType']) return false
+        if(settings[startType + 'TimeType'] in ['sunrise','sunset'] && settings[startType + 'TimeSunType'] == 'at') return true
+        if(settings[startType + 'TimeSunOffset']) return true
+ 		return false
+    }
+    def checkTimeValid(startType){
+        if(!checkTimeComplete(startType)) return false
+        if(!validateSunriseMinutes(startType)) return false
+        return true
+    }
+    
+    // Returns next start time, or prior?
+    // Probably should be next, and with resume, we deal with it
+    def getBaseTime(startType){
+        if(!checkTimeComplete(startType)) return false
 
-def validateSunriseMinutes(type){
-    if(!settings['timeSunOffset' + type.capitalize()]) return true
-    // If sunrise/set offset is negative, make positive and invert before/after
-    if(settings['timeSunOffset' + type.capitalize()] < 0){
-        if(settings['timeSunType' + type.capitalize()] == 'before') {
-            app.updateSetting('timeSunType' + type.capitalize(), [type:'enum', value:'after'])
-        } else if(settings['timeSunType' + type.capitalize()] == 'after'){
-            app.updateSetting('timeSunType' + type.capitalize(), [type:'enum', value:'before'])
+        def timeType = settings[startType + 'TimeType']
+        
+        if(!timeType) return false
+        if(thisAppType != 'schedule' && startType == 'start' && timeType == 'none') return false
+        if(startType == 'stop' && timeType == 'none') return false
+        def returnValue
+        if(timeType == 'time') returnValue = timeToday(settings[startType + 'Time']).getTime()
+        if(timeType == 'sunrise') {
+            if(settings[startType + 'TimeSunType'] == 'before') returnValue = parent.getSunrise(settings[startType + 'TimeSunOffset'] * -1, app.label)
+            if(settings[startType + 'TimeSunType'] == 'after') returnValue = parent.getSunrise(settings[startType + 'TimeSunOffset'], app.label)
+            if(settings[startType + 'TimeSunType'] == 'at') returnValue = parent.getSunrise(0, app.label)
         }
-        app.updateSetting('timeSunOffset' + type.capitalize(), [type:'number', value:settings['timeSunOffset' + type.capitalize()] * -1])
+        if(timeType == 'sunset') {
+            if(settings[startType + 'TimeSunType'] == 'before') returnValue = parent.getSunset((settings[startType + 'TimeSunOffset'] * -1), app.label)
+            if(settings[startType + 'TimeSunType'] == 'after') returnValue = parent.getSunset(settings[startType + 'TimeSunOffset'], app.label)
+            if(settings[startType + 'TimeSunType'] == 'at') returnValue = parent.getSunset(0, app.label)
+        }
+        if(returnValue == null) return false
+        if(returnValue - now() < 0) returnValue += parent.CONSTDayInMilli()
+        return returnValue
     }
-    if(settings['timeSunOffset' + type.capitalize()] > 719) return false
+
+def validateSunriseMinutes(startType){
+    if(settings[startType + 'TimeType'] != 'sunrise' && settings[startType + 'TimeType'] != 'sunset') return true
+    if(!settings[startType + 'TimeSunType']) return true
+    if(!settings[startType + 'TimeSunOffset']) return true
+    // If sunrise/set offset is negative, make positive and invert before/after
+    if(settings[startType + 'TimeSunOffset'] < 0){
+        if(settings[startType + 'TimeSunType'] == 'before') {
+            app.updateSetting(startType + 'TimeSunType', [type:'enum', value:'after'])
+        } else if(settings[startType + 'TimeSunType'] == 'after'){
+            app.updateSetting(startType + 'TimeSunType', [type:'enum', value:'before'])
+        }
+        app.updateSetting(startType + 'TimeSunOffset', [type:'number', value:settings[startType + 'TimeSunOffset'] * -1])
+    }
+    if(settings[startType + 'TimeSunOffset'] > 719) return false
     return true
 }
 
-def getTimeSectionTitle(){
-    sectionTitle = ''
-    if(!settings['timeTypeStart'] && !settings['timeTypeStop']) return 'Click to set with schedule (Optional)'
-    if(settings['timeTypeStart']) sectionTitle = '<b>Starting: ' + getTimeSectionStartStopTitle('start') + '</b>'
-    if(settings['timeTypeStart'] && settings['timeTypeStop']) sectionTitle += '\n'
-    if(settings['timeTypeStop']) sectionTitle += '<b>Stopping: ' + getTimeSectionStartStopTitle('stop') + '</b>'
-    if(thisType == 'schedule' && settings['timeStart'] && settings['timeStop'] && settings['timeStart'] == settings['timeStop']) sectionTitle = '<b>Always</b>'
-    return sectionTitle
-}
-def getTimeSectionStartStopTitle(type){
-    sectionTitle = ''
-    if(type == 'stop' && settings['timeType' + type.capitalize()] == 'none') return 'No end'
-    if(settings['timeType' + type.capitalize()] == 'time') sectionTitle += 'At '
-    if(settings['timeType' + type.capitalize()] == 'time' && !settings['time' + type.capitalize()]) sectionTitle += 'specific time'
-    if(settings['timeType' + type.capitalize()] == 'time' && settings['time' + type.capitalize()]) sectionTitle += Date.parse("yyyy-MM-dd'T'HH:mm:ss", settings['time' + type.capitalize()]).format('h:mm a', location.timeZone)
-    if(settings['timeType' + type.capitalize()] == 'sunrise' || settings['timeType' + type.capitalize()] == 'sunset'){
-        if(!settings['timeSunType' + type.capitalize()]) sectionTitle += 'Based on ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] == 'at') sectionTitle += 'At ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at' && !settings['timeSunOffset' + type.capitalize()]) sectionTitle += settings['timeSunType' + type.capitalize()].capitalize() + ' ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at' && settings['timeSunOffset' + type.capitalize()]) sectionTitle += settings['timeSunOffset' + type.capitalize()] + ' minutes ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()]
-        if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at' && settings['timeSunOffset' + type.capitalize()] && validateTimes(type)) sectionTitle += ' ' + getSunriseTime(settings['timeType' + type.capitalize()], settings['timeSunOffset' + type.capitalize()], settings['timeSunType' + type.capitalize()])
-    }
-    return sectionTitle
-}
-
-def displayTimeTypeOption(type){
-    if(type == 'stop' && (!settings['timeTypeStart'] || !validateTimes('start'))) return
-    ingText = type
-    if(type == 'stop') ingText = 'stopp'
-    
-    labelText = 'Schedule ' + type
-    if(validateTimes('start')) labelText = ''
-    if(type == 'start' && (!validateTimes('start') || !settings['timeType' + type.capitalize()])) labelText = ''
-    if(!validateTimes('start') || !settings['timeType' + type.capitalize()]) labelText = 'Schedule ' + ingText + 'ing time'
-    
-    if(labelText) displayLabel(labelText)
-
-    if(!validateSunriseMinutes(type)) displayWarning('Time ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()] + ' is ' + (Math.round(settings['timeSunOffset' + type.capitalize()] / 60)) + ' hours. That\'s probably wrong.')
-    
-    fieldName = 'timeType' + type.capitalize()
-    fieldTitle = type.capitalize() + ' time:'
-    if(!settings[fieldName]){
-        fieldTitle = type.capitalize() + ' time?'
-        if(type == 'stop' && thisType == 'schedule') fieldTitle += ' (Select "Don\'t stop" for none)'
-        if(type == 'stop' && thisType != 'schedule') fieldTitle += ' (Required with Start time.)'
-        fieldTitle = highlightText(fieldTitle)
-    }
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    fieldList = ['time':'Start at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
-    if(type == 'stop' && thisType == 'schedule') fieldList = ['none':'Don\'t stop', 'time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
-    if(type == 'stop' && thisType != 'schedule') fieldList = ['time':'Stop at specific time', 'sunrise':'Sunrise (at, before or after)', 'sunset':'Sunset (at, before or after)']
-    input fieldName, 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(type), options: fieldList, submitOnChange:true
-    if(!settings['timeTypeStart']) displayInfo('Select whether to enter a specific time, or have start time based on sunrise and sunset for the Hubitat location. Required.')
-}
-
-def displayTimeOption(type){
-    if(type == 'stop' && !validateTimes('start')) return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(settings['timeType' + type.capitalize()] != 'time') return
-    if(type == 'stop' && (!settings['timeTypeStart'] || !validateTimes('start'))) return
-
-    fieldName = 'time' + type.capitalize()
-    fieldTitle = type.capitalize() + ' time:'
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    if(!settings[fieldName]) fieldTitle = highlightText(fieldTitle)
-    input fieldName, 'time', title: fieldTitle, width: getTypeOptionWidth(type), submitOnChange:true
-    // Add separate alert for if noon or midnight are actually entered
-    if(!settings[fieldName]) displayInfo('Enter the time to ' + type + ' the schedule in "hh:mm AM/PM" format. Midnight is "am", and noon is "pm". Required.')
-}
                                      
-def getTypeOptionWidth(type){
-    if(!settings['timeType' + type.capitalize()]) return 12
-    if(type == 'stop' && settings['timeType' + type.capitalize()] == 'none') return 12
-    if(settings['timeSunType' + type.capitalize()] && settings['timeSunType' + type.capitalize()] != 'at') return 4
+def getTypeOptionWidth(startType){
+    if(!settings[startType + 'TimeType']) return 12
+    if(startType == 'stop' && settings[startType + 'TimeType'] == 'none') return 12
+    if(settings[startType + 'TimeSunType'] && settings[startType + 'TimeSunType'] != 'at') return 4
     return 6
 }
 
-def displaySunriseTypeOption(type){
-    if(!settings['timeType' + type.capitalize()]) return
-    if(settings['timeType' + type.capitalize()] == 'time') return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(type == 'stop' && !validateTimes('start')) return
-    if(settings['timeType' + type.capitalize()] != 'sunrise' && settings['timeType' + type.capitalize()] != 'sunset') return
-    
-    sunTime = getSunriseAndSunset()[settings['timeType' + type.capitalize()]].format('hh:mm a')
-
-    fieldName = 'timeSunType' + type.capitalize()
-    fieldTitle = 'At, before or after ' + settings['timeType' + type.capitalize()] + ' (' + sunTime + '):'
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    if(!settings[fieldName]) fieldTitle = highlightText(fieldTitle)
-    input fieldName, 'enum', title: fieldTitle, multiple: false, width: getTypeOptionWidth(type), options: ['at':'At ' + settings['timeType' + type.capitalize()], 'before':'Before ' + settings['timeType' + type.capitalize()], 'after':'After ' + settings['timeType' + type.capitalize()]], submitOnChange:true
-    
-    if(!settings[fieldName]) displayInfo('Select whether scheduling starts exactly at ' + settings['timeType' + type.capitalize()] + ' (currently ' + sunTime + '). To allow entering minutes prior to or after ' + settings['timeType' + type.capitalize()] + ', select "Before ' + settings['timeType' + type.capitalize()] + '" or "After ' + settings['timeType' + type.capitalize()] + '". Required.')
-    displaySunriseOffsetOption(type)
+def getSunriseTime(startType, sunOffset = 0, sunriseType = 'at'){
+    if(startType == 'sunrise' && sunriseType == 'before' && sunOffset) return new Date(parent.getSunrise((sunOffset * -1), app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunrise' && sunriseType == 'after' && sunOffset) return new Date(parent.getSunrise(sunOffset, app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunset' && sunriseType == 'before' && sunOffset) return new Date(parent.getSunset((sunOffset * -1), app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunset' && sunriseType == 'after' && sunOffset) return new Date(parent.getSunset(sunOffset, app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunrise' && sunriseType == 'at') return new Date(parent.getSunrise(0, app.label)).format('hh:mm a', location.timeZone)
+    if(startType == 'sunset' && sunriseType == 'at') return new Date(parent.getSunset(0, app.label)).format('hh:mm a', location.timeZone)  
 }
 
-def getSunriseTime(type, sunOffset, sunriseType){
-    if(type == 'sunrise' && sunriseType == 'before' && sunOffset) return '(' + new Date(parent.getSunrise((sunOffset * -1), app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunrise' && sunriseType == 'after' && sunOffset) return '(' + new Date(parent.getSunrise(sunOffset, app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunset' && sunriseType == 'before' && sunOffset) return '(' + new Date(parent.getSunset((sunOffset * -1), app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunset' && sunriseType == 'after' && sunOffset) return '(' + new Date(parent.getSunset(sunOffset, app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunrise' && sunriseType == 'at') return '(' + new Date(parent.getSunrise(0, app.id)).format('hh:mm a', location.timeZone) + ')'
-    if(type == 'sunset' && sunriseType == 'at') return '(' + new Date(parent.getSunset(0, app.id)).format('hh:mm a', location.timeZone) + ')'   
-}
-
-def displaySunriseOffsetOption(type){
-    if(type == 'stop' && !validateTimes('start')) return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(!settings['timeSunType' + type.capitalize()]) return
-    if(settings['timeSunType' + type.capitalize()] == 'at') return
-
-    fieldName = 'timeSunOffset' + type.capitalize()
-    timeUnits = 'minutes'
-    fieldTitle = timeUnits.capitalize() + ' ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()] + ':'
-    fieldTitle = addFieldName(fieldTitle, fieldName)
-    input fieldName, 'number', title: fieldTitle, width: getTypeOptionWidth(type), submitOnChange:true
-
-    message = 'Enter the number of ' + timeUnits + ' ' + settings['timeSunType' + type.capitalize()] + ' ' + settings['timeType' + type.capitalize()] + ' for schedule to ' + type + '. Required.'
-    if(!settings[fieldName]) displayInfo(message)
-    if(!validateSunriseMinutes(type)) displayWarning(message)
-}
-
-def displayDaysAndDatesSection(thisType){
-    if(thisType != 'schedule' && !settings['controlDevice']) return
-    if(!settings['controlDevice']) return
-    if(!settings['timeTypeStart']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
+def displayDaysAndDatesSection(thisAppType){
+    if(thisAppType != 'schedule' && !inputDevice) return        // schedule has no input device
+    if(!settings['outputDevice']) return
+    if(!settings['startTimeType']) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
     if(!settings['advancedSetup'] && !settings['days'] && !settings['includeDates'] && !settings['excludeDates']) return
     hidden = true
     
     processDates(true)
-	message = parent.getDateProcessingErrors(app.id)
+	message = parent.getDateProcessingErrors(app.label)
     if(message) hidden = false
 
     sectionTitle = '<b>Days/Dates:'
@@ -1444,15 +1952,14 @@ def displayDaysAndDatesSection(thisType){
     section(hideable: true, hidden: hidden, sectionTitle){
         if(message) displayWarning(message)
         displayDaysOption()
-        displayIncludeDates()
-        displayExcludeDates(thisType)
+        displayDatesOptions(thisAppType)
     }
 }
 
 def displayDaysOption(){
-    if(thisType == 'schedule' && !settings['timeTypeStart']) return
-    if(!validateTimes('start')) return
-    if(!validateTimes('stop')) return
+    if(thisAppType == 'schedule' && !settings['startTimeType']) return
+    if(!ttime['start']['valid']) return
+    if(!ttime['stop']['valid']) return
 
     fieldName = 'days'
     if(!settings['advancedSetup'] && !settings[fieldName]) return
@@ -1460,20 +1967,20 @@ def displayDaysOption(){
     if(!settings[fieldName]) fieldTitle = 'On which days (Optional; defaults to all days)?'
     options = ['Monday': 'Monday', 'Tuesday': 'Tuesday', 'Wednesday': 'Wednesday', 'Thursday': 'Thursday', 'Friday': 'Friday', 'Saturday': 'Saturday', 'Sunday': 'Sunday']
     displaySelectField(fieldName, fieldTitle, options, true, false)
-    //input fieldName, 'enum', title: fieldTitle, multiple: true, width: 12, options: ['Monday': 'Monday', 'Tuesday': 'Tuesday', 'Wednesday': 'Wednesday', 'Thursday': 'Thursday', 'Friday': 'Friday', 'Saturday': 'Saturday', 'Sunday': 'Sunday'], submitOnChange:true
 }
 
-def displayDatesOptions(thisType){
+def displayDatesOptions(thisAppType){
     displayIncludeDates()
-    displayExcludeDates(thisType)
+    displayExcludeDates(thisAppType)
 }
 
 def displayIncludeDates(){
     if(!settings['advancedSetup'] && !settings['includeDates']) return
-    displayWarning(parent.getDateProcessingErrors(app.id))
+    displayWarning(parent.getDateProcessingErrors(app.label))
     fieldName = 'includeDates'
     fieldTitle = 'Only on dates:'
-    if(thisType == 'schedule') fieldTitle = 'Dates on which to run ("include"):'
+// This needs to be actual start time, or else just 'at start
+    if(thisAppType == 'schedule') fieldTitle = 'Dates on which to run ("include") with start time type ' + settings['startTimeType'] + ':'
     fieldTitle = addFieldName(fieldTitle, fieldName)
     input fieldName, "textarea", title: fieldTitle, submitOnChange:true
 }
@@ -1526,14 +2033,14 @@ def displayModeSelectField(fieldName, fieldTitle, multiple = false, required = t
 
 def appButtonHandler(buttonValue){
       switch(buttonValue) {
-          case 'controllerButton':
+          case 'inputDeviceFilter':
           if(!state[buttonValue + 'Value']){
               state[buttonValue + 'Value'] = true
               return
           }
               state[buttonValue + 'Value'] = false
           return
-          case 'controlButton':
+          case 'outputDeviceFilter':
           if(!state[buttonValue + 'Value']){
               state[buttonValue + 'Value'] = 1
               return
@@ -1544,7 +2051,7 @@ def appButtonHandler(buttonValue){
           }
               state.remove(buttonValue + 'Value')
           return
-          case 'controllerTypeButton':        //used only by sensor app
+          case 'inputDeviceTypeFilter':        //used only by sensor app
           if(!state[buttonValue + 'Value']){
               state[buttonValue + 'Value'] = true
               return
@@ -1569,7 +2076,7 @@ def appButtonHandler(buttonValue){
 }
 
 def displayFilterButton(buttonName){
-    if(buttonName == 'controllerButton'){
+    if(buttonName == 'inputDeviceFilter'){
         if(state[buttonName + 'Value']) {
             input buttonName, 'button', title: filterYesIcon + ' Filter', width:1
         }
@@ -1578,7 +2085,7 @@ def displayFilterButton(buttonName){
         }
         return
     }
-    if(buttonName == 'controlButton'){
+    if(buttonName == 'outputDeviceFilter'){
         if(!state[buttonName + 'Value']) {
             input buttonName, 'button', title: filterSwitchIcon + ' Filter', width:1
         }
@@ -1590,7 +2097,7 @@ def displayFilterButton(buttonName){
         }
         return
     }
-    if(buttonName == 'controllerTypeButton'){
+    if(buttonName == 'inputDeviceTypeFilter'){
         if(state[buttonName + 'Value']) {
             input buttonName, 'button', title: filterYesIcon + ' Filter', width:1
         }
@@ -1630,36 +2137,13 @@ def getNextYearWithMondayChristmas(currentYear) {
     return currentYear
 }
 
-// Returns 'start' or 'stop' time (of day) in millis
-// Must be converted with getDatetimeFromTimeInMillis if compared to now()
-def getBaseStartStopDateTime(type){
-    if(type == 'stop' && !settings['timeTypeStop']) return
-    if(type == 'stop' && settings['timeTypeStop'] == 'none') return
-    if(type == 'start' && !settings['timeTypeStart']) return
-    if(settings['timeType' + type.capitalize()] == 'time') {
-        if(!settings['time' + type.capitalize()]) return
-        return timeToday(settings['time' + type.capitalize()]).getTime()
-    }
-    if(!settings['timeSunType' + type.capitalize()]) return
-
-    if(settings['timeType' + type.capitalize()] == 'sunrise') {
-        if(settings['timeSunType' + type.capitalize()] == 'before') return parent.getSunrise(settings['timeSunOffset' + type.capitalize()] * -1, app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'after') return parent.getSunrise(settings['timeSunOffset' + type.capitalize()], app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'at') return parent.getSunrise(0, app.id)
-    }
-    if(settings['timeType' + type.capitalize()] == 'sunset') {
-        if(settings['timeSunType' + type.capitalize()] == 'before') return parent.getSunset((settings['timeSunOffset' + type.capitalize()] * -1), app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'after') return parent.getSunset(settings['timeSunOffset' + type.capitalize()], app.id)
-        if(settings['timeSunType' + type.capitalize()] == 'at') return parent.getSunset(0, app.id)
-    }
-}
-
 // Date map is [yyyy:[ddd, ddd, ddd......]]
 def checkIncludeDates(){
     if(!atomicState?.includeDates) return true
     currentYear = parent.getCurrentYear(location.timeZone)
     
     if(!atomicState.includeDates?."${currentYear}") processDates()        // If a new year
+    if(!atomicState?.includeDates) return true 
     
     if(atomicState.includeDates."${currentYear}".contains(new Date(now()).format('D', location.timeZone).toInteger())) return true
 }
@@ -1667,54 +2151,182 @@ def checkIncludeDates(){
 def processDates(retrieveErrors = false){
     atomicState.remove('includeDates')
     if(!settings['days'] && !settings['includeDates'] && !settings['excludeDates']) return
-    currentYear = new Date().format('yyyy', location.timeZone).toInteger()
+    currentYear = parent.getCurrentYear(location.timeZone)
     includeDatesValue = settings['includeDates']
     if(!settings['includeDates'] && (settings['days'] || settings['excludeDates'])) includeDatesValue = ''
-    dateMap = parent.processDates(includeDatesValue, settings['excludeDates'], settings['days'], retrieveErrors, app.id)
+    dateMap = parent.processDates(includeDatesValue, settings['excludeDates'], settings['days'], retrieveErrors, app.label)
     if(dateMap == null) return
     atomicState.'includeDates' = [(currentYear):dateMap]
+    setScheduleProcessDates()
 }
 
-// Not used with scheduler app
-// If time, sets persistent variables for:
-// timestampStart = time of day (no date) for start
-// timestampStop = time of day (no date) for stop
-def setTime(){
-    atomicState.remove('timestampStart')
-    atomicState.remove('timestampStop')
-    if(!settings['timeTypeStart']) return
-    if(!settings['timeTypeStop']) return
-    
-    // Not sure is resyncing timestampStart and timestampStop is neccesary if set a specific times (not sunrise/set)
-    parent.scheduleChildEvent(parent.CONSTDayInMilli(), '', 'setTime', '', app.id)    // Schedule setting time every for each day, to keep sunrise/set accurate
-    
-    timestampStart = parent.getTimeOfDayInMillis(getBaseStartStopDateTime('start'), app.id)
-    if(timestampStart == null) {		// Use null for midnight = 0
-        putLog(1693, 'error', 'Schedule error with starting time.')
+
+// Only thing really neede is:
+// 1) If schedule is not running, remove itself from Table
+// 2) Run Daily Start Schedule and let it deal with restarting a schedule
+def handleSystemBoot(){
+    initialize()
+}
+
+// Called from setScheduleTime
+// Does not let zero values trigger incremental schedules
+// Need to determine what filters zero values from  Start (+Resume) and Stop Schedule
+def checkIfIncremental(){
+    if(thisAppType != 'schedule') return
+    if(!settings['startTimeType']) return
+    if(settings['startTimeType'] == 'none') return		// Not currently possible, but if non-schedule apps get support incremental...
+    if(!settings['stopTimeType']) return
+    if(settings['stopTimeType'] == 'none')  return
+    // These below disclude zero values (with UI Settings, zeros should be ignored)
+    if(settings['startBrightnessLevel'] && settings['stopBrightnessLevel']) return true
+    if(settings['startColorTemperatureLevel'] && settings['stopColorTemperatureLevel']) return true
+    if(settings['startHueLevel'] && settings['stopHueLevel'] && settings['startHueLevel'] != settings['stopHueLevel']) return true
+    if(settings['startSaturationLevel'] && settings['stopSaturationLevel'] && settings['startSaturationLevel'] != settings['stopSaturationLevel']) return true
+    return false
+}
+
+def getEnvironmentActive(){
+    if(!atomicState.environmentActive) return
+    if(!checkIncludeDates()) return
+    return true
+}
+// Called by subscribe events
+def setEnvironmentActive(){
+    if(settings['ifMode'] && !settings['ifMode'].contains(location.mode)) {
+        atomicState.environmentActive = false
         return
     }
+    if(!parent.checkAnyPeopleHome(settings['ifPersonHome'], app.label)) {
+        atomicState.environmentActive = false
+        return
+    }
+    if(!parent.checkAllPeopleNotHome(settings['ifPersonNotHome'], app.label)) {
+        atomicState.environmentActive = false
+        return
+    }
+    atomicState.environmentActive = true
+}
 
-    timestampStop = parent.getTimeOfDayInMillis(getBaseStartStopDateTime('stop'), app.id)
+// startTime = time of day (no date) for start
+// stopTime = time of day (no date) for stop
+// stopDateTime = date and time for stop
+// startDateTime = date and time for stop
+// totalTime = duration of schedule in milliseconds
+// baseFrequency = incermental schedule frequency in milliseconds
+// continuous
+def setScheduleTime(){
+    atomicState.remove('startTime')
+    atomicState.remove('startDateTime')
+    atomicState.remove('stopTime')
+    atomicState.remove('stopDateTime')
+    atomicState.remove('totalTime')
+    atomicState.remove('continuous')
+    atomicState.remove('baseFrequency')
+    atomicState.remove('lastIncrementalActive')
+    continuous = false
 
-    if(timestampStop == 0) timestampStop += 1                         // If midnight, don't have zero to prevent false null checks.
+    ttime = [:]
+    def startTime = 0
+    ttime['start'] = [:]
+    ttime['start']['dateTime'] = getBaseTime('start')
+    if(!ttime['start']['dateTime']) return
+    ttime['start']['time'] = parent.getTimeOfDayInMillis(ttime['start']['dateTime'], app.label)
+    if(ttime['start']['time'] == 0) atomicState.startTime = ttime['start']['time'] + 1      // Avoid 0 for midnight
+    if(ttime['start']['time'] != 0) atomicState.startTime = ttime['start']['time']
+    if(thisAppType == 'schedule') atomicState.startDateTime = ttime['start']['dateTime']
+
+    if(thisAppType != 'schedule'){
+        unschedule('refreshScheduleTime')
+        // 2:30am
+        setScheduleEvent('', java.time.LocalDate.now(location.timeZone.toZoneId()).plusDays(1).atStartOfDay(location.timeZone.toZoneId()).plusHours(2).plusMinutes(30).toInstant().toEpochMilli(), 'refreshScheduleTime', '', true)    // Schedule setting time every for each day at 2:30am, to keep sunrise/set accurate (should randomize time)
+    }
+
+    if(!settings['stopTimeType']) return
+
+    ttime['stop'] = [:]
+    ttime['stop']['dateTime'] = getBaseTime('stop')
+    ttime['stop']['time'] = parent.getTimeOfDayInMillis(ttime['stop']['dateTime'], app.label)
+    //if(thisAppType == 'schedule' && ttime['stop']['time'] && ttime['start']['time'] > ttime['stop']['time']) ttime['stop']['time'] += parent.CONSTDayInMilli()     // Might should make this a Do Until
+
+    if(ttime['stop']['time'] == 0) atomicState.stopTime = ttime['stop']['time'] + 1      // Avoid 0 for midnight
+    if(ttime['stop']['time'] != 0) atomicState.stopTime = ttime['stop']['time']
+
+    if(thisAppType == 'schedule'){
+        if(checkIfIncremental()) continuous = true
+        atomicState.continuous = continuous
+    }
+
+    if(thisAppType == 'schedule') atomicState.stopDateTime = ttime['stop']['dateTime']
     
-    atomicState.timestampStart = timestampStart
+    if(!continuous) return        // This also returns for not schedule apps (pico, etc)
     
-    if(!timestampStop) return
-    atomicState.timestampStop = timestampStop
+    ttime['total'] = ttime['stop']['time'] - ttime['start']['time']
+    if(ttime['total'] < 2) ttime['total'] += parent.CONSTDayInMilli()
+    
+    def minimumFrequency = parent.CONSTScheduleMinimumActiveFrequencyMilli()
+    baseFrequency = Math.round(ttime['total'] / parent.CONSTScheduleMaximumIncrements())
+    if(baseFrequency < minimumFrequency) baseFrequency = minimumFrequency
+    atomicState.baseFrequency = baseFrequency
+    
+    if(ttime['total']) atomicState.totalTime = ttime['total']
+}
+
+def getScheduleTime() {
+    ttime = [:]
+    ttime['start'] = ['time': atomicState.startTime,
+            'dateTime': atomicState.startDateTime]
+    ttime['stop'] = ['time': atomicState.stopTime,
+            'dateTime': atomicState.stopDateTime]
+    ttime['total'] = atomicState.totalTime
+    continuous = atomicState.continuous
+    baseFrequency = atomicState.baseFrequency
+    if(continuous && atomicState.incrementalRuns == null) atomicState.incrementalRuns = 0
+    if(continuous && atomicState.incrementalChanges == null) atomicState.incrementalChanges = 0
+    incrementalChanges = atomicState.incrementalChanges
+    incrementalRuns = atomicState.incrementalRuns
+    if(thisAppType == 'schedule' && atomicState.lastIncrementalActive == null) atomicState.lastIncrementalActive = true
+    lastIncrementalActive = atomicState.lastIncrementalActive
 }
 
 def setScheduleProcessDates(){
+    unschedule('processDates')
     if(!settings['includeDates'] && !settings['excludeDates'] && !settings['days']) return
+    //test with 2:30am java.time.LocalDate.now(location.timeZone.toZoneId()).plusDays(1).atStartOfDay(location.timeZone.toZoneId()).plusHours(2).plusMinutes(30).toInstant().toEpochMilli() 
     nextYearTimestamp = java.time.Year.now().plusYears(1).atDay(1).atStartOfDay(location.timeZone.toZoneId()).toInstant().toEpochMilli() + 1
-    parent.scheduleChildEvent('', nextYearTimestamp, 'processDates', '', app.id)
-    putLog(1711, 'trace', 'Scheduled updating days, include dates and/or exclude dates for next year: ' + nextYearTimestamp)
+    setScheduleEvent('', nextYearTimestamp, 'processDates', '', true)
+    putLog(2297, 'trace', 'Scheduled updating days, include dates and/or exclude dates for next year: ' + nextYearTimestamp)
 }
 
-// Called from parent.scheduleChildEvent
-def setScheduleFromParent(timeMillis, scheduleFunction, scheduleParameters = null){
-    if(!scheduleParameters) scheduleParameters = [:]
-    runInMillis(timeMillis, scheduleFunction, scheduleParameters)
+// This needs to be removed and put in "common" functions
+// parent call and call back to child is too much to do just this 
+def setScheduleEvent(timeMillis = 0, timeValue = '', functionName, parameters, overwrite = false){
+    // noPerformDisableCheck is reversed, so that null does not equal False
+    // true = not check, False = check
+    if(!timeMillis && !timeValue) {
+        putLog(2306, 'error', 'Failed to set schedule for ' + functionName + '.)')
+        return
+    }
+    if(!parameters) parameters = ''
+    if(timeMillis && timeMillis < 0) {
+        putLog(2311, 'warn', 'setScheduleEvent given negative timeMillis (' + functionName + ' timeMillis = ' + timeMillis + ')')
+        return
+    }
+
+    def currentTimeMillis = ''
+    def targetTimeMillis = ''
+    def parametersMap = [:]
+
+    if(timeValue) {
+        currentTimeMillis = now()
+        targetTimeMillis = new Date(timeValue).time
+        timeMillis = targetTimeMillis - currentTimeMillis
+        if(timeMillis < 0) timeMillis += parent.CONSTDayInMilli()
+    }
+
+    if(parameters) parametersMap = ['data':parameters]
+    parametersMap['overwrite'] = overwrite
+
+    runInMillis(timeMillis, functionName, parametersMap)
 }
 
 def getDeviceName(singleDevice){
@@ -1725,26 +2337,24 @@ def getDeviceName(singleDevice){
 
 def performToggle(singleDevice, action){
     if(action != 'on' && action != 'off' && action != 'toggle') return
-    if(action != 'toggle') return action
-    if(parent.checkIsOn(singleDevice, app.id)) return 'off'
+    if(action == 'on') return action
+    if(action == 'off') return action
+    if(parent.checkIsOn(singleDevice, app.label)) return 'off'
     return 'on'
 }
 
-def displayExcludeDates(appType){
+def displayExcludeDates(thisAppType){
     fieldName = 'excludeDates'
     if(!settings['advancedSetup'] && !settings[fieldName]) return
     fieldTitle = 'Not on dates:'
-    if(appType == 'schedule') fieldTitle = 'Dates on which to <u>not</u> run ("exclude"):'
+    if(thisAppType == 'schedule') fieldTitle = 'Dates on which to <u>not</u> run ("exclude"):'
     fieldTitle = addFieldName(fieldTitle, fieldName)
     input fieldName, "textarea", title: fieldTitle, submitOnChange:true
-    deviceText = 'the device'
-    if(thisType == 'schedule' && settings['controlDevice'].size() > 1) deviceText = 'the devices'
-    if(thisType != 'schedule' && settings['controlDevice'].size() > 1) deviceText = 'the devices'
     
     currentYear = parent.getCurrentYear(location.timeZone)
     christmasMondayYear = getNextYearWithMondayChristmas(currentYear)
-    infoTip = 'Enter which date(s) to allow or restrict this ' + thisDescription + ' routine. "Only on dates" are when this ' + thisDescription + ' will work. \
-"Not on" dates are when this ' + thisDescription + ' will not apply. Rules:\n\
+    infoTip = 'Enter which date(s) to allow or restrict this ' + thisAppType + ' routine. "Only on dates" are when this ' + thisAppType + ' will work. \
+"Not on" dates are when this ' + thisAppType + ' will not apply. Rules:\n\
 	• Year is optional, but would only apply to that <i>one day</i>. If no year is entered, it will repeat annually. \
 <i>Example: "12/25/' + (currentYear - 1) + '" will never occur in the future, because that\'s how time works.</i>\n\
 	• Use month/day ("mm/dd") format, or day.month ("dd.mm"). You can also use Julian days of the year as a 3-digit number ("ddd"). \
@@ -1752,21 +2362,42 @@ def displayExcludeDates(appType){
 	• Separate multiple dates with a comma (or semicolon). \
 <i>Example: "12/25, 1/1" is Christmas and New Year\'s Day.</i>\n\
 	• Use a hyphen to indicate a range of dates. \
-<i>Example: "12/25-1/6" are the 12 days of Christmas.</i>\n\
+<i>Example: "12/25-1/5" are the 12 days of Christmas.</i>\n\
     	• The "days" options above will restrict include the dates. \
 <i>Example: Selecting Monday and entering "12/25" as an "only on" date would only allow activation on 12/25/' + christmasMondayYear + ', 12/25/' + getNextYearWithMondayChristmas((christmasMondayYear + 1)) + ', etc. when Christmas is on a Monday.</i>\n\
 	• You can mix and match formats (even tho you probably shouldn\'t), and individual dates with ranges. And the order doesn\'t matter. \
-<i>Example: "001, 31.10, 12/25/' + (currentYear.toString().substring(2)) + '-12/31/' + (currentYear) + '" is every Halloween, Christmas to New Years\' Eve of ' + (currentYear) + ', and every New Years\' Day.</i>\n\
+<i>Example: "001, 31.10, 12/25/' + currentYear.toString().substring(2) + '-12/31/' + currentYear + '" is every Halloween, Christmas to New Years\' Eve of ' + currentYear + ', and every New Years\' Day.</i>\n\
 	• If a date falls within both "only on" and "not on", it will be treated as "not on".</i>'
 
     displayInfo(infoTip)
 }
 
+def checkLog(type){
+    logLevel = getLogLevel()
+    if(!logLevel) return
+    switch(type) {
+        case 'error':
+        return true
+        case 'warn':
+        if(logLevel > 1) return true
+        break
+        case 'info':
+        if(logLevel > 2) return true
+        break
+        case 'trace':
+        if(logLevel > 3) return true
+        break
+        case 'debug':
+        if(logLevel > 4 ) return true
+        break
+    }
+    return false
+}
+
 //lineNumber should be a number, but can be text
 //message is the log message, and is not required
 //type is the log type: error, warn, info, debug, or trace, not required; defaults to trace
-def putLog(lineNumber, type = 'trace', message = null){
-    appId = app.id
-
-    return parent.putLog(lineNumber, type, message, app.id, 'True')
+def putLog(lineNumber, type = 'debug', message = null){
+    if(!checkLog(type)) return
+    return parent.putLog(lineNumber, type, message, app.label, getLogLevel(), true)
 }
