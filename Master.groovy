@@ -13,14 +13,29 @@
 *
 *  Name: Master
 *  Source: https://github.com/roguetech2/hubitat/edit/master/Master.groovy
-*  Version: 0.4.1.50
+*  Version: 0.4.2.1
 *
 ***********************************************************************************************************************/
 
+// Allow units with minutes/seconds/hours?
+// Change 'color temperature' to 'CCT (color temperature)' with incomplete, and just 'CCT' with complete
+// Make sure brightness/color works without device "action"
+// Make sure mode works without any output device or device "action"
+// Claify device action in UI as changing device state
+// Add system functions (reboot, shutdown [with warning], etc[?])
+// With time offsetting (to stagger apps triggering simultaneously), use random numbers
+// Review time offsets to make sure they do whatever was intended (specifically, setStopSchedule increments 1 day, but might should be 1.5s like setStartSchedule?)
+// With schedule activeAtStart, but becomes active, what should happen at stop including with mode etc.? If people are not home when it starts, and people arrive home, should stop do nothing for both device states and mode?
+// Clean up sensor entry points, separate scheduled functions from non-scheduled functions
+// Add warnings for zero value brightness, hue, and sat
+// Set direction selection options to use inputed values (rather than "90, 91, 92 ... 270, 271, 272")
+// CHange sensor to use color picker like pico and groovy (?)
+// Enhance/complete formComplete checks
+
+// Finish standardizing UI
 // Add tooltips for use-cases with apps
-// Add toggle to disable them
-// Add "CONST"s as settings
-// added storePicoSide
+// Make tooltip random, like a 'Tip of the day'?
+
 /***********************************************************************************************************************
 *
 *  Speech device is set as "speechSynthesis". The device capability must be set in the driver, or change this to
@@ -55,7 +70,7 @@ expandText = ' (Click to expand/collapse)'
 // 4 for trace + info + errors + warnings
 // 5 for debug + trace + info + errors + warnings
 def getLogLevel(){
-    return 2
+    return 3
 }
 
 def displayLabel(text, width = 12){
@@ -298,42 +313,36 @@ def updated() {
 def initialize() {
 }
 
-// Returns app name with app title prepended
-def appendAppTitle(appName, appTitle){
-    //Compare length of name (eg "test") to appTitle length minus 6 (eg "Master - Time - " minus "Master - "; "Time - " is min length)
-    if(appName.length() < appTitle.length() - 6){
-        returnValue = appTitle.substring(9, appTitle.length()) + ' - ' + appName
-        //Compare first part of name (eg "Testing") to middle part of appTitle (eg "Master - Time" minus "Master - " plus " - ")
-    } else if(appName.substring(0, appTitle.length() - 9) != appTitle.substring(9, appTitle.length())){
-        returnValue = appTitle.substring(9, appTitle.length()) + ' - ' + appName
-    } else {
-        returnValue = appName
-    }
-
-    return returnValue
-}
-
 // Returns true if level value is either valid or null
-def validateLevel(value, appId = app.id){
+// Change this to validateBrightness
+def validateLevel(value, appLabel = app.label){
     if(!value) return true
     value = value as int
-        if(value < 1) return false
-        if(value > 100) return false
+    if(value < 1) return false
+    if(value > 100) return false
     return true
 }
+// Returns true if level value is either valid or null
+def validateLevels(value, levelType, appLabel = app.label){
+    if(!value) return true 
+    if(levelType == 'brightness' || levelType == 'saturation') return validateLevel(value, appLabel)
+    if(levelType == 'colorTemperature') return validateColorTemperature(value, appLabel)
+    if(levelType == 'hue') return validateHue(value, appLabel)
+    return false
+}
 
-// Returns true if temp value is either valid or null
-def validateTemp(value, appId = app.id){
+// Returns true if color temperature value is either valid or null
+def validateColorTemperature(value, appLabel = app.label){
     if(!value) return true
         value = value as int
-            if(value < 1800) return false
-            if(value > 6500) return false
+            if(value < CONSTMinimumColorTemperature()) return false
+            if(value > CONSTMaximumColorTemperature()) return false
             return true
 }
 
 
-// Returns true if temp value is either valid or null
-def validateHue(value, appId = app.id){
+// Returns true if hue value is either valid or null
+def validateHue(value, appLabel = app.label){
     if(!value) return true
     value = value as int
     if(value < 1) return false
@@ -342,8 +351,8 @@ def validateHue(value, appId = app.id){
     return true
 }
 
-// Returns true if temp value is either valid or null
-def validateSat(value, appId = app.id){
+// Returns true if saturation value is either valid or null
+def validateSaturation(value, appLabel = app.label){
     if(!value) return true
     value = value as int
         if(value < 1) return false
@@ -351,10 +360,10 @@ def validateSat(value, appId = app.id){
         return true
 }
 
-def validateMultiplier(value, appId = app.id){
+def validateMultiplier(value, appLabel = app.label){
     if(value){
         if(value < 1 || value > 100){
-            putLog(357, 'error', "ERROR: Multiplier $value is not valid", appId)
+            putLog(366, 'error', "ERROR: Multiplier $value is not valid", appLabel)
             return
         }
     }
@@ -405,42 +414,44 @@ def validateMultiplier(value, appId = app.id){
 
 
 
-def checkIsDimmable(singleDevice, appId = app.id){
-    if(singleDevice) return singleDevice.hasCapability('SwitchLevel')
+def checkIsDimmable(singleDevice, appLabel = app.label){
+    if(!singleDevice) return
+    if(!checkIsFan(singleDevice, appLabel)) return singleDevice.hasCapability('SwitchLevel')
+    return singleDevice.hasCapability('FanControl')
 }
 
-def checkIsTemp(singleDevice, appId = app.id){
+def checkIsColorTemperature(singleDevice, appLabel = app.label){
     if(singleDevice) return singleDevice.hasCapability('ColorTemperature')
 }
 
-def checkIsColor(singleDevice, appId = app.id){
+def checkIsColor(singleDevice, appLabel = app.label){
     if(singleDevice) return singleDevice.hasCapability('ColorMode')
 }
-// Used by child apps to determine if UI shows dim/brighten, temp or color options
-def checkIsDimmableMulti(multiDevice, appId = app.id){
+// Used by child apps to determine if UI shows dim/brighten, color temperature or color options
+def checkIsDimmableMulti(multiDevice, appLabel = app.label){
     if(!multiDevice) return
     multiDevice.any{singleDevice->
-        if(checkIsDimmable(singleDevice, appId)) return true
+        if(checkIsDimmable(singleDevice, appLabel)) return true
     }
 }
-def checkIsTempMulti(multiDevice, appId = app.id){
+def checkIsColorTemperatureMulti(multiDevice, appLabel = app.label){
     if(!multiDevice) return
     multiDevice.any{singleDevice->
-        if(checkIsTemp(singleDevice, appId)) return true
+        if(checkIsColorTemperature(singleDevice, appLabel)) return true
     }
 }
-def checkIsColorMulti(multiDevice, appId = app.id){
+def checkIsColorMulti(multiDevice, appLabel = app.label){
     if(!multiDevice) return
     multiDevice.any{singleDevice->
-        if(checkIsColor(singleDevice, appId)) return true
+        if(checkIsColor(singleDevice, appLabel)) return true
     }
 }
 
-def checkIsFan(singleDevice, appId = app.id){
+def checkIsFan(singleDevice, appLabel = app.label){
     if(singleDevice) return singleDevice.hasCapability('FanControl')
 }
 // Test state of a single switch
-def checkIsOn(singleDevice, appId = app.id){
+def checkIsOn(singleDevice, appLabel = app.label){
     // If no deviceState, set it
     stateValue = atomicState.'state'?."${singleDevice.id}"
     if(stateValue == 'on') return true
@@ -451,21 +462,21 @@ def checkIsOn(singleDevice, appId = app.id){
 // Used by Sensor
 // Test state of a group of switches
 // Return true if any are on
-def checkAnyOnMulti(multiDevice, appId = app.id){
+def checkAnyOnMulti(multiDevice, appLabel = app.label){
     if(!multiDevice) return
     multiDevice.any{singleDevice->
-        if(checkIsOn(singleDevice, appId)) return true
+        if(checkIsOn(singleDevice, appLabel)) return true
     }
 }
 
-def checkAnyPeopleHome(multiDevice, appId = app.id){
+def checkAnyPeopleHome(multiDevice, appLabel = app.label){
     if(!multiDevice) return true
     multiDevice.any{singleDevice->
         if(singleDevice.currentPresence == 'present') return true
     }
 }
 
-def checkAllPeopleNotHome(multiDevice, appId = app.id){
+def checkAllPeopleNotHome(multiDevice, appLabel = app.label){
     if(!multiDevice) return true
     returnValue = true
     multiDevice.any{it ->
@@ -483,83 +494,65 @@ def checkAllPeopleNotHome(multiDevice, appId = app.id){
 //  Set device hiRezHue
 //  Set device currentHue to stored value
 //  Set device state to stored value
-def settingHiRezHue(appId = app.id){
+def settingHiRezHue(appLabel = app.label){
     return settings['hiRezHue']
 }
 
 // Minimum incremental cycle for an "active" schedule (people home, right mode, device is on)
 // Must be greater than CONSTDeviceActionDelayMillis * 4, or else app won't complete fast enough
-def CONSTScheduleMinimumActiveFrequencyMilli(){
-    return 8000
-}
-
-// Minimum incremental cycle for an "active" schedule (people not home, wrong mode, device is off)
+def CONSTScheduleMinimumActiveFrequencyMilli() { return 4000 }
+// Minimum incremental cycle for an "inactive" schedule
 // Should be longer than CONSTScheduleMinimumActiveFrequencyMilli
 // Must be greater than CONSTDeviceActionDelayMillis * 4, or else app won't complete fast enough
-def CONSTScheduleMinimumInactiveFrequencyMilli(){
-    return 30000
-}
+def CONSTScheduleMinimumInactiveFrequencyMilli() { return 30000 }
+def CONSTScheduleMaximumIncrements() { return 300 }
+def CONSTDayInMilli() { return 86400000 }
+def CONSTHourInMilli() { return 3600000 }
+def CONSTMinuteInMilli() { return 60000 }
+def CONSTDeviceActionDelayMillis() { return 200 }       // Wait time between actions on same device
+def CONSTProgressiveDimmingDelayTimeMillis() { return 750 }
+def CONSTPushDimmingTotalSteps() { return 10 }
+def CONSTHoldDimmingTotalSteps() { return 15 }
+def CONSTDeviceDefaultBrightness() { return 100 }
+def CONSTDeviceDefaultColorTemperature() { return 3250 }
+def CONSTMinimumColorTemperature() { return 1800 }
+def CONSTMaximumColorTemperature() { return 6500 }
+// Tolerances are amount difference required to apply change
+def CONSTBrightnessTolerance() { return 0 }
+def CONSTHueTolerance() { return 4 }		//Should be at least 4, due to potential conversion from 360 to 100 and back
+def CONSTSaturationTolerance() { return 0 }
+def CONSTColorTemperatureTolerance() { return 25 }
+def CONSTExpectedEventMilli(){ return 5000}
 
-def CONSTScheduleMaximumIncrements(){
-    return 200
-}
-
-def CONSTDayInMilli(){
-    return 86400000
-}
-
-// Used for notifications, for some reason
-def CONSTHourInMilli(){
-    return 3600000
-}
-
-def CONSTMinuteInMilli(){
-    return 60000
-}
-
-def CONSTDeviceActionDelayMillis(){
-    return 200
-}
-
-def CONSTProgressiveDimmingDelayTimeMillis(){
-    return 750
-}
-
-def CONSTPushDimmingTotalSteps(){
-    return 10
-}
-
-def CONSTHoldDimmingTotalSteps(){
-    return 15
-}
-                                                                                                       
-def CONSTDeviceDefaultBrightness(){
-    return 100
-}
-
-def CONSTDeviceDefaultTemp(){
-    return 3250
-}
-
-def getTimeOfDayInMillis(time, appId = app.id){
+def getTimeOfDayInMillis(time, appLabel = app.label){
     if(!time) return
-    timeAtMidnight = new Date(time).clearTime().getTime()
-    return time - timeAtMidnight
+    if(time < CONSTDayInMilli()) return time
+    def cal = Calendar.getInstance(location.timeZone)
+    cal.setTimeInMillis(time as Long)
+    cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+    return time - cal.getTimeInMillis()
 }
 
-def getDatetimeFromTimeInMillis(time, appId = app.id){
+def getDatetimeFromTimeInMillis(time, appLabel = app.label){
     if(!time) return
-    timeAtMidnight = new Date(now()).clearTime().getTime()
-    return time + timeAtMidnight
+    def cal = Calendar.getInstance(location.timeZone)
+    cal.setTimeInMillis(now())
+    cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+    return time + cal.getTimeInMillis()
 }
 
 // Returns app name with app title prepended
-def appendChildAppTitle(appName, appTitle){
-    //Compare length of name (eg "test") to appTitle length minus 6 (eg "Master - Time - " minus "Master - "; "Time - " is min length)
-    if(appName.length() < appTitle.length() - 6) return appTitle.substring(9, appTitle.length()) + ' - ' + appName
-    //Compare first part of name (eg "Testing") to middle part of appTitle (eg "Master - Time" minus "Master - " plus " - ")
-    if(appName.substring(0, appTitle.length() - 9) != appTitle.substring(9, appTitle.length())) return appTitle.substring(9, appTitle.length()) + ' - ' + appName
-    return appName
+// needs to be fixed to have explicit prefixes
+// Not sure what it's doing
+// appLabel is actual user-provided name
+// appTitle is "time", "pico", etc.
+def appendChildAppTitle(appLabel, appTitle){
+    def titleString = appTitle + ' - '
+    // regionMatches(case insensitive, starting offset, comparison string, comparison offset, length)
+    // Hubitat groovy does not support startsWithIgnoreCase (not sure of startsWith)
+    if(appLabel.regionMatches(true, 0, appTitle + ' - ', 0, (appTitle + ' - ').length())) return appLabel
+    if(appLabel.regionMatches(true, 0, appTitle + ' ', 0, (appTitle + ' ').length())) return appTitle + ' - ' + appLabel.substring(appTitle.length() + 1).trim()
+    return appTitle + ' - ' + appLabel
 }
 
 def getDeviceList(){
@@ -573,220 +566,227 @@ def getDeviceList(){
 // * Perform actions                                                           *
 // *****************************************************************************
 
-
-
-
 // Should be added to Table
 // Lock or unlock a group of locks
-def setLockMulti(multiDevice, action, appId = app.id){
+def setLockMulti(multiDevice, action, appLabel = app.label){
     if(!multiDevice) return
     multiDevice.each{singleDevice->
-        setLockSingle(singleDevice, action, appId)
+        setLockSingle(singleDevice, action, appLabel)
     }
 }
 
 // Lock or unlock a single lock
-def setLockSingle(singleDevice, action, appId = app.id){
+def setLockSingle(singleDevice, action, appLabel = app.label){
     if(action == 'lock') singleDevice.lock()
     if(action == 'unlock') singleDevice.unlock()
-    putLog(592, 'info', '[' + singleDevice + '] ' + action + 'ed ', appId)
+    putLog(582, 'info', '[' + singleDevice + '] ' + action + 'ed ', appLabel)
 }
 
 // setDeviceMulti passes to both setDeviceLevelMulti and setDeviceStateMulti
 // setDeviceLevelMulti hands off to setDeviceLevelSingle
 // setDeviceLevelMulti could be put inside setDeviceMulti
 // but otherwise, setDeviceLevelMulti is needed separate from setDeviceLevelSingle for pausing per setting
-def setDeviceMulti(multiDevice, appType = 'manual', appId = app.id){
+def setDeviceMulti(multiDevice, appType = 'manual', appId, appLabel = app.label){
     if(!multiDevice) return
 
-    setDeviceLevelMulti(multiDevice, 'brightness', appId)
-    setDeviceLevelMulti(multiDevice, 'sat', appId)
-    setDeviceLevelMulti(multiDevice, 'hue', appId)
-    setDeviceLevelMulti(multiDevice, 'temp', appId)
-    setDeviceStateMulti(multiDevice, appType, appId)
+    setDeviceLevelMulti(multiDevice, 'brightness', appType, appId, appLabel)
+    setDeviceStateMulti(multiDevice, appType, appId, appLabel)
+    setDeviceLevelMulti(multiDevice, 'saturation', appType, appId, appLabel)
+    setDeviceLevelMulti(multiDevice, 'hue', appType, appId, appLabel)
+    setDeviceLevelMulti(multiDevice, 'colorTemperature', appType, appId, appLabel)
 }
 
-def setDeviceSingle(singleDevice, appType = 'manual', appId = app.id){
+def setDeviceSingle(singleDevice, appType = 'manual', appId, appLabel = app.label){
     if(!singleDevice) return
 
     // brightness
-    def newLevel = getDeviceLevelSingleChange(singleDevice, 'brightness', appId)
+    def newLevel = getDeviceLevelSingleChange(singleDevice, 'brightness', appLabel)
     if(newLevel){
         pauseActions()
-        setDeviceLevelSingle(singleDevice, 'brightness', newLevel, appId)
+        setDeviceLevelSingle(singleDevice, 'brightness', newLevel, appType, appId, appLabel)
     }
     // saturation
-    newLevel = getDeviceLevelSingleChange(singleDevice, 'sat', appId)
+    newLevel = getDeviceLevelSingleChange(singleDevice, 'saturation', appLabel)
     if(newLevel){
         pauseActions()
-        setDeviceLevelSingle(singleDevice, 'sat', newLevel, appId)
+        setDeviceLevelSingle(singleDevice, 'saturation', newLevel, appType, appId, appLabel)
     }
     // hue
-    newLevel = getDeviceLevelSingleChange(singleDevice, 'hue', appId)
+    newLevel = getDeviceLevelSingleChange(singleDevice, 'hue', appLabel)
     if(newLevel){
         pauseActions()
-        setDeviceLevelSingle(singleDevice, 'hue', newLevel, appId)
+        setDeviceLevelSingle(singleDevice, 'hue', newLevel, appType, appId, appLabel)
     }
     // temperature
-    newLevel = getDeviceLevelSingleChange(singleDevice, 'temp', appId)
+    newLevel = getDeviceLevelSingleChange(singleDevice, 'colorTemperature', appLabel)
     if(newLevel){
         pauseActions()
-        setDeviceLevelSingle(singleDevice, 'temp', newLevel, appId)
+        setDeviceLevelSingle(singleDevice, 'colorTemperature', newLevel, appType, appId, appLabel)
     }
-    if(getDeviceStateChangeSingle(singleDevice, appId)){
+    if(getDeviceStateChangeSingle(singleDevice, appLabel)){
         pauseActions()
-        setDeviceStateSingle(singleDevice, appType, appId)
+        setDeviceStateSingle(singleDevice, appType, appId, appLabel)
     }
 }
 
-def setDeviceLevelMulti(multiDevice, type, appId = app.id){
+def setDeviceLevelMulti(multiDevice, levelType, appType, appId, appLabel = app.label){
     multiDevice.each{singleDevice->
-        def newLevel = getDeviceLevelSingleChange(singleDevice, type, appId)
+        def newLevel = getDeviceLevelSingleChange(singleDevice, levelType, appLabel)
         if(newLevel){
             pauseActions()
-            setDeviceLevelSingle(singleDevice, type, newLevel, appId)
+            setDeviceLevelSingle(singleDevice, levelType, newLevel, appType, appId, appLabel)
         }
     }
 }
 
 // If any, return value of new level
 // Used to determine if a change is occuring for pausing execution
-def getDeviceLevelSingleChange(singleDevice, type, appId = app.id){
+def getDeviceLevelSingleChange(singleDevice, levelType, appLabel = app.label){
     if(!singleDevice) return
     
     def stateValue = atomicState.'state'?."${singleDevice.id}"
     if(!stateValue) return       // Should set state to current device state?
     if(stateValue == 'off') return
     
-    if(type == 'brightness' && !checkIsDimmable(singleDevice, appId)) return
-    if(type == 'temp' && !checkIsTemp(singleDevice, appId)) return
-    if(type == 'hue' && !checkIsColor(singleDevice, appId)) return
-    if(type == 'sat' && !checkIsColor(singleDevice, appId)) return
+    if(levelType == 'brightness' && !checkIsDimmable(singleDevice, appLabel)) return
+    if(levelType == 'colorTemperature' && !checkIsColorTemperature(singleDevice, appLabel)) return
+    if(levelType == 'hue' && !checkIsColor(singleDevice, appLabel)) return
+    if(levelType == 'saturation' && !checkIsColor(singleDevice, appLabel)) return
 
-    if(type == 'temp'){
+    if(levelType == 'colorTemperature'){
         if(atomicState.'nonSchedule'?."${singleDevice.id}"?.'hue') return
-        if(atomicState.'nonSchedule'?."${singleDevice.id}"?.'sat') return
+        if(atomicState.'nonSchedule'?."${singleDevice.id}"?.'saturation') return
         if(atomicState.'schedule'?."${singleDevice.id}"?.'hue') return
-        if(atomicState.'schedule'?."${singleDevice.id}"?.'sat') return
+        if(atomicState.'schedule'?."${singleDevice.id}"?.'saturation') return
     }
     
     // Need to somehow get the default into nonSchedule? Otherwise, it gets set on capture
-    newLevel = getCurrentLevelFromTableOrDefault(singleDevice, type, appId)
-    
+    newLevel = getCurrentLevelFromTableOrDefault(singleDevice, levelType, appLabel)
     
     if(!newLevel) return
     
     if(singleDevice.currentValue('switch') == 'on'){
-        if(!checkLevelDifferent(singleDevice, type, newLevel, appId)) return
+        if(!checkLevelDifferent(getCurrentLevelFromDevice(singleDevice, levelType, appLabel), newLevel, levelType, appLabel)) return
     }
     return newLevel
 }
 
-def setDeviceLevelSingle(singleDevice, type, newLevel, appId = app.id){
-    if(type == 'brightness'){
-        checkFan = checkIsFan(singleDevice, appId)
+def setDeviceLevelSingle(singleDevice, levelType, newLevel, appType, appId, appLabel = app.label){
+    if(!newLevel) return
+    if(levelType == 'brightness'){
+        checkFan = checkIsFan(singleDevice, appLabel)
         if(checkFan) singleDevice.setSpeed(newLevel)        // Need to see about computing fan speed based on newLevel using device.supportedFanSpeeds
         if(!checkFan) singleDevice.setLevel(newLevel)
     }
-    if(type == 'temp') singleDevice.setColorTemperature(newLevel)
-    if(type == 'hue') singleDevice.setHue(convertHueValueToDefault(newLevel, appId))
-    if(type == 'sat') singleDevice.setSaturation(newLevel)
+    if(levelType == 'colorTemperature') singleDevice.setColorTemperature(newLevel)
+    if(levelType == 'hue') singleDevice.setHue(convertHueValueToDefault(newLevel, appLabel))
+    if(levelType == 'saturation') singleDevice.setSaturation(newLevel)
     
-    putLog(695, 'info', '[' + singleDevice + '] ' + type + ' ' + newLevel, appId)
+    setPriorEvent(singleDevice.id, levelType, newLevel, appId, appLabel)
+    setDeviceLastChangedApp(singleDevice.id, appType, appId, appLabel)
+    putLog(687, 'debug', 'Set [' + singleDevice + '] ' + levelType + ' to ' + newLevel, appLabel)
     return true
 }
 
-def setDeviceStateMulti(multiDevice, appType = 'manual', appId = app.id){
+def setDeviceStateMulti(multiDevice, appType = 'manual', appId, appLabel = app.label){
     multiDevice.each{singleDevice->
-        if(getDeviceStateChangeSingle(singleDevice, appId)){
+        if(getDeviceStateChangeSingle(singleDevice, appLabel)){
+            setDeviceStateSingle(singleDevice, appType, appId, appLabel)
             pauseActions()
-            setDeviceStateSingle(singleDevice, appType, appId)
         }
     }
 }
 
-def getDeviceStateChangeSingle(singleDevice, appId = app.id){
+def getDeviceStateChangeSingle(singleDevice, appLabel = app.label){
     def stateValue = atomicState.'state'?."${singleDevice.id}"
     if(!stateValue) return
     if(singleDevice.currentValue('switch') == stateValue) return
     return true
 }
 
-def setDeviceStateSingle(singleDevice, appType = 'manual', appId = app.id){
+def setDeviceStateSingle(singleDevice, appType = 'manual', appId, appLabel = app.label){
     def stateValue = atomicState.'state'?."${singleDevice.id}"
     if(stateValue == 'on') singleDevice.on()
     if(stateValue == 'off') {
         singleDevice.off()
         // clear state settings
-        clearTableByDeviceAndAppId(singleDevice.id, 'nonSchedule', appId)
-       // clearNonScheduleDeviceSetting(singleDevice.id, appId)
+        clearTableByDeviceAndAppId(singleDevice.id, 'nonSchedule', appId, appLabel)
     }
-    
-    setDeviceLastChangedApp(singleDevice.id, appType, appId)
-    putLog(726, 'info', '[' + singleDevice + '] ' + stateValue, appId)
+    putLog(715, 'info', 'Turned [' + singleDevice + '] ' + stateValue + '.', appLabel)
+    if(stateValue == 'on' || stateValue == 'off') {
+        setPriorEvent(singleDevice.id, 'state', stateValue, appId, appLabel)
+    	setDeviceLastChangedApp(singleDevice.id, appType, appId, appLabel)
+    }
     return true
 }
 
-def storeCubeSide(singleDeviceId, side, appId = app.id){
-    // Need to read in whole variable, and resave the entire thing, because of some hubitat stupiditiness
-    def stateValue = atomicState?.cube
-    if(!stateValue) stateValue = [:]
-    stateValue."${singleDeviceId}" = side
-    atomicState.'cube' = stateValue
+def getCubeSide(singleDeviceId, eventId, eventValue, appLabel = app.label){
+    if(!eventValue.isNumber()) return
+    def all = [:]
+    if(atomicState?.cube) all = atomicState.cube
+    def entry = [:]
+    if(all?."${singleDeviceId}") entry = all."${singleDeviceId}"
+
+    if(entry?.eventId && entry?.eventId != eventId){
+        entry = [eventId: eventId, prior: entry.current, current: convertToInteger(eventValue)]
+        all."${singleDeviceId}" = entry
+        atomicState.cube = all
+    }
+    if(!entry?.eventId) {
+        entry = [eventId: eventId, prior: 0, current: convertToInteger(eventValue)]
+        all."${singleDeviceId}" = entry
+        atomicState.cube = all
+    }
+    return convertToInteger(entry.prior)
 }
 
-def getCubeSide(singleDeviceId, appId = app.id){
-    // Need to read in whole variable, and resave the entire thing, because of some hubitat stupiditiness
-    return convertToInteger(atomicState?.'cube'?."${singleDeviceId}")
-
-}
-def changeMode(mode, appId = app.id){
+def changeMode(mode, appLabel = app.label){
     if(location.mode == mode) return
     def message = 'Changed Mode from ' + location.mode + ' to ' + mode + '.'
     pauseActions()
     setLocationMode(mode)
-    putLog(748, 'debug', message, appId)
+    putLog(748, 'debug', message, appLabel)
 }
 
 // Send SMS text message to $phone with $message
 //SMS IS NO LONGER SUPPORTED
 // Needs to be rewritten fro whatever supported method(s)
 /*
-def sendPushNotification(phone, message, appId = app.id){
+def sendPushNotification(phone, message, appLabel = app.label){
     def now = new Date().getTime()
     def seconds = (now - atomicState.contactLastNotification) / 1000
     if(seconds < 361) {
-        putLog(759, 'info', 'Did not send push notice for ' + evt.displayName + ' ' + evt.value + 'due to notification sent ' + seconds + ' ago.', appId)
+        putLog(759, 'info', 'Did not send push notice for ' + evt.displayName + ' ' + evt.value + 'due to notification sent ' + seconds + ' ago.', appLabel)
         return
     }
     pauseActions()
     atomicState.contactLastNotification = now
     speechDevice.find{it ->
         if(it.id == deviceId) {
-            if(it.deviceNotification(message)) putLog(766, 'debug', 'Sent phone message to ' + phone + ' "' + message + '"', appId)
+            if(it.deviceNotification(message)) putLog(766, 'debug', 'Sent phone message to ' + phone + ' "' + message + '"', appLabel)
         }
     }
 }
 
-def sendVoiceNotification(deviceId, message, appId = app.id){
+def sendVoiceNotification(deviceId, message, appLabel = app.label){
     if(!deviceId)  return
     pauseActions()
     speechDevice.find{it ->
         if(it.id == deviceId) {
-            if(it.speak(message)) putLog(776, 'debug', 'Played voice message on ' + deviceId + ' "' + message + '"', appId)
+            if(it.speak(message)) putLog(776, 'debug', 'Played voice message on ' + deviceId + ' "' + message + '"', appLabel)
         }
     }
 }
 */
 
-def getCurrentLevelFromTableOrDefault(singleDevice, type, appId = app.id){
-    def levelValue = getCurrentLevelFromTable(singleDevice.id, type, appId)
-    if(type == 'brightness' && checkIsFan(singleDevice, appId)) return levelValue       // Fans do not use default levels
-    if(!levelValue) levelValue = getDeviceLevelDefault(type, appId)
+def getCurrentLevelFromTableOrDefault(singleDevice, type, appLabel = app.label){
+    def levelValue = getCurrentLevelFromTable(singleDevice.id, type, appLabel)
+    if(type == 'brightness' && checkIsFan(singleDevice, appLabel)) return levelValue       // Fans do not use default levels
+    if(!levelValue) levelValue = getDeviceLevelDefault(type, appLabel)
     if(type == 'hue') return levelValue
-    if(type == 'sat'){
+    if(type == 'saturation'){
         if(!levelValue){
-            if(getCurrentLevelFromTable(singleDevice.id, 'hue', appId)){
+            if(getCurrentLevelFromTable(singleDevice.id, 'hue', appLabel)){
                 levelValue = 100
             }
         }
@@ -794,93 +794,145 @@ def getCurrentLevelFromTableOrDefault(singleDevice, type, appId = app.id){
     return levelValue
 }
 
-def getCurrentLevelFromTable(singleDeviceId, type, appId = app.id){
+def getCurrentLevelFromTable(singleDeviceId, type, appLabel = app.label){
     def nonScheduleValue = atomicState?.'nonSchedule'?."${singleDeviceId}"?."${type}"
     if(nonScheduleValue) return nonScheduleValue
-    def scheduleValue = atomicState?.'schedule'?."${singleDeviceId}"?."${type}"?.'currentLevel'
+    def scheduleValue = atomicState?.'schedule'?."${singleDeviceId}"?."${type}"
     if(scheduleValue) return scheduleValue
 }
 
 // Call when writting to the device
-def convertHueValueToDefault(hueValue, appId = app.id){
-    if(!hueValue) return
+def convertHueValueToDefault(hueValue, appLabel = app.label){
+    if(hueValue == null) return
     if(settings['hiRezHue']) return hueValue
     return Math.round(hueValue / 3.6) as Integer
 }
 
 // Call when reading from the device
-def convertHueValueFromDefault(hueValue, appId = app.id){
-    if(!hueValue) return
-    if(settings['hiRezHue']) return hueValue
-    return Math.round(hueValue * 3.6) as Integer
+def convertHueValueFromDefault(hueValue, appLabel = app.label){
+    if(hueValue == null) return
+    if(settings['hiRezHue']) returnValue = hueValue
+    returnValue = Math.round(hueValue * 3.6) as Integer
+    if(returnValue <  1) returnValue = 1
+    if(returnValue > 360) returnValue = 360
+    return returnValue
 }
 
-def getDeviceLevelDefault(type, appId = app.id){
+def getDeviceLevelDefault(type, appLabel = app.label){
     if(type == 'brightness') return CONSTDeviceDefaultBrightness()
-    if(type == 'temp') return CONSTDeviceDefaultTemp()
+    if(type == 'colorTemperature') return CONSTDeviceDefaultColorTemperature()
     if(type == 'hue') return
-    if(type == 'sat') return
+    if(type == 'saturation') return
 }
 
-def setDeviceLastChangedApp(singleDeviceId, appType, appId = app.id){
+def setDeviceLastChangedApp(singleDeviceId, appType, appId, appLabel = app.label){
     def tempMap = [:]
     if(atomicState?.'stateChangeApp') tempMap = atomicState?.'stateChangeApp'
-    tempMap."${singleDeviceId}" = appType
+    tempMap."${singleDeviceId}" = [(appType): appId]
     atomicState.'stateChangeApp' = tempMap
 }
 
-def getDeviceLastChangedApp(singleDeviceId, appId = app.id){
+// Used by sensor for ignoring by app type, per user settings
+def getDeviceLastChangedAppType(singleDeviceId, appLabel = app.label){
     changedAppId = atomicState?.'stateChangeApp'?."${singleDeviceId}"
-    if(changedAppId) return changedAppId
+    if(changedAppId instanceof Map) return changedAppId.keySet()?.first()
+    return changedAppId
 }
 
-def getCurrentLevelFromDevice(singleDevice, type, appId = app.id){
-    if(type == 'brightness') {
-        if(checkIsFan(singleDevice)) return singleDevice.currentSpeed
-        return singleDevice.currentLevel as Integer
-    }
-    if(type == 'temp' && singleDevice.currentColorMode != 'RGB') return singleDevice.currentColorTemperature as Integer
-    if(type == 'hue' && singleDevice.currentColorMode == 'RGB') {
-        def hueLevel = singleDevice.currentHue
-        if(hueLevel == 0) hueLevel = 1
-        return convertHueValueFromDefault(hueLevel, appId) as Integer
-    }
-    if(type == 'sat' && singleDevice.currentColorMode == 'RGB'){
-        def satLevel = singleDevice.currentSat
-        if(satLevel == 0) satLevel = 1
-        return satLevel as Integer
-    }
+def getCurrentLevelFromDevice(singleDevice, levelType, appLabel = app.label){
+    if(levelType == 'switch') return singleDevice.currentValue('switch')
+    if(levelType == 'brightness' && checkIsFan(singleDevice, appLabel)) return singleDevice.currentValue('speed')
+    if(levelType == 'brightness') return singleDevice.currentValue('level')
+    if(levelType == 'colorTemperature') return singleDevice.currentValue('colorTemperature')
+    if(levelType == 'hue') return convertHueValueFromDefault(singleDevice.currentValue('hue'), appLabel)
+    if(levelType == 'saturation') return singleDevice.currentValue('saturation')
+}
+
+// Records events submitted by apps, so the resulting events aren't captured as "manual"
+def setPriorEvent(singleDeviceId, levelType, newLevel, appId, appLabel = app.label){
+    def allMap = [:]
+    if(atomicState?.'priorEvents') allMap = atomicState.'priorEvents'
+    nowMillis = now()
+    def cleaned = [:]
+    allMap.each{ deviceKey, levels ->
+        def keep = levels.findAll{ type, entry ->
+            entry?.'time' != null && (nowMillis - entry.'time') < (CONSTExpectedEventMilli() * 2)
+        }
+        if(keep) cleaned[deviceKey] = keep
+     }
+    allMap = cleaned
+    if(!allMap?."${singleDeviceId}") allMap."${singleDeviceId}" = [:]
+    if(!allMap?."${singleDeviceId}"?."${levelType}") allMap."${singleDeviceId}"."${levelType}" = [:]
+    allMap."${singleDeviceId}"."${levelType}" = ['appSetLevel': newLevel.toString(), 'time': nowMillis, 'appId': appId]
+    atomicState.'priorEvents' = allMap
+}
+
+// Used for tracking captured changes
+// Return true if the event is from the app
+// eventValue is the intercepted event.value (if zero, +1 done prior to function call)
+def checkPriorEvent(singleDeviceId, levelType, eventValue, appId, appLabel = app.label){
+    def priorEvent = atomicState?.'priorEvents'?."${singleDeviceId}"?."${levelType}"
+    if(!priorEvent) return false
+    if(now() - priorEvent.'time' > CONSTExpectedEventMilli()) return false
+    def valueIsNumeric = false
+    if(eventValue instanceof Number) valueIsNumeric = true
+    if(eventValue instanceof CharSequence && eventValue.toString().isNumber()) valueIsNumeric = true
+    if(!valueIsNumeric && eventValue?.toString() == priorEvent.'appSetLevel'?.toString()) return true
+    if(!checkLevelDifferent(eventValue, priorEvent.'appSetLevel', levelType, appLabel = app.label)) return true
+
+    return false
+}
+
+// Current device value, in the same scale as the tables
+def getDeviceRawValue(singleDevice, levelType, appLabel = app.label){
+    if(levelType == 'switch') return singleDevice.currentValue('switch')
+    if(levelType == 'brightness' && checkIsFan(singleDevice, appLabel)) return singleDevice.currentValue('speed')
+    if(levelType == 'brightness') return singleDevice.currentValue('level')
+    if(levelType == 'colorTemperature') return singleDevice.currentValue('colorTemperature')
+    if(levelType == 'hue') return convertHueValueFromDefault(singleDevice.currentValue('hue'), appLabel)
+    if(levelType == 'saturation') return singleDevice.currentValue('saturation')
+}
+
+def getLevelTolerance(levelType, appLabel = app.label){
+    if(levelType == 'brightness') return CONSTBrightnessTolerance()
+    if(levelType == 'hue') return CONSTHueTolerance()
+    if(levelType == 'saturation') return CONSTSaturationTolerance()
+    if(levelType == 'colorTemperature') return CONSTColorTemperatureTolerance()
 }
 
 // If newLevel is different from oldLevel, return true
 // If newLevel is null, return false
-def checkLevelDifferent(singleDevice, type, newLevel, appId = app.id){
-    if(!newLevel) return
-    def oldLevel = getCurrentLevelFromDevice(singleDevice, type, appId)     // This should only happen with temp in color mode, or color in CT mode
-    if(!oldLevel) return true
-    if(type == 'temp'){
-        if(Math.abs(newLevel - oldLevel) < 25) return false
+def checkLevelDifferent(firstLevel, secondLevel, levelType, appLabel = app.label){
+    tolerance = getLevelTolerance(levelType)
+	valueDistance = getValueDistance(firstLevel, secondLevel, levelType)
+    if(valueDistance == null) return true
+    if(valueDistance > tolerance) return true
+    return false
+}
+
+def getValueDistance(firstLevel, secondLevel, levelType){
+    if(firstLevel == null) return null
+    if(secondLevel == null) return null
+    if(!firstLevel.toString().isNumber() || !secondLevel.toString().isNumber()){      // e.g. fan speeds ('low', 'medium', 'high')
+        if(firstLevel.toString() == secondLevel.toString()) return 0
+        return null
     }
-    if((type == 'hue' || type == 'sat') && singleDevice.currentColorMode != 'RGB') return true
-    if(type == 'temp' && singleDevice.currentColorMode == 'RGB') return true
-    if(newLevel != oldLevel) return true
+    def difference = Math.abs(firstLevel.toBigDecimal().intValue() - secondLevel.toBigDecimal().intValue())
+    if(levelType == 'hue') difference = Math.min(difference, 360 - difference)
+    return difference
 }
 
-// Do reverse, and wrap around
-// Not used
-def _computeIncrementalHueRange(singleDeviceId, appId = app.id){
-    if(atomicState.'schedule'."${singleDeviceId}".'hue'?.'hueDirection' == 'reverse') return 360 - Math.abs(atomicState.'schedule'."${singleDeviceId}".'hue'.'stopLevel' + atomicState.'schedule'."${singleDeviceId}".'hue'.'startLevel')
-    if(atomicState.'schedule'."${singleDeviceId}".'hue'?.'hueDirection' != 'reverse') return Math.abs(atomicState.'schedule'."${singleDeviceId}".'hue'.'stopLevel' - atomicState.'schedule'."${singleDeviceId}".'hue'.'startLevel')
-}
-
-def resumeDeviceScheduleMulti(multiDevice, appId = app.id){
+def resumeDeviceScheduleMulti(multiDevice, appLabel = app.label){
     if(!multiDevice) return
     multiDevice.each{singleDevice->
-        clearNonScheduleDeviceSetting(singleDevice.id, appId)
+        clearNonScheduleDeviceSetting(singleDevice.id, appLabel)
+// Should turn off device if no schedule
+// How to update state table from parent with child knowing its off?
+// Child could pull schedule but not sure if there's a function to determine if schedule
     }
 }
 
-def clearNonScheduleDeviceSetting(singleDeviceId, appId = app.id){
+def clearNonScheduleDeviceSetting(singleDeviceId, appLabel = app.label){
     if(!singleDeviceId) return
     if(!atomicState.'nonSchedule'?."${singleDeviceId}") return
 
@@ -893,7 +945,7 @@ def clearNonScheduleDeviceSetting(singleDeviceId, appId = app.id){
     atomicState.'nonSchedule' = newVar
 }
 
-def getStateMapSingle(singleDevice, action, appId = app.id){
+def getStateMapSingle(singleDevice, action, appLabel = app.label){
     if(!action) return
     if(!singleDevice) return
     if(action != 'on' && action != 'off' && action != 'toggle') return
@@ -906,38 +958,21 @@ def getStateMapSingle(singleDevice, action, appId = app.id){
         }
         if(stateValue == 'on') action = 'off'
     }
-    return action    // appId used by sensor
+    return action    // appLabel used by sensor
 }
 
-def getNonScheduleLevelMap(type, level, appId = app.id){
-    if(!type) return
-    if(!level) return
-    if(!appId) return
-    if(type != 'brightness' && type != 'temp' && type != 'hue' && type != 'sat') return
-    
-    return [(type):level]
-}
-def getScheduleLevelMap(type, level, appId = app.id){
-    if(!type) return
-    if(!level) return
-    if(!appId) return
-    if(type != 'brightness' && type != 'temp' && type != 'hue' && type != 'sat') return
-      
-    return [(type):['currentLevel':level, 'appId':appId]]
-}
-
-def updateTableCapturedState(singleDevice, action, appType = 'manual', appId = app.id){
+def updateTableCapturedState(singleDevice, action, appType = 'manual', appId, appLabel = app.label){
     def stateValue = atomicState?.'state'?."${singleDevice.id}"
     if(stateValue == action) return
     if(action != 'on' && action != 'off') return
-    putLog(933, 'trace', '[' + singleDevice + '] captured state ' + action + ' (table was ' + stateValue + '; actually was ' + singleDevice.currentState + ')', appId)
-    def stateMap = getStateMapSingle(singleDevice, action, app.id)
-    mergeMapToTable(singleDevice.id, 'state', stateMap, appId)
-    if(action == 'on') setDeviceSingle(singleDevice, appType, appId)    // With device on, set levels
+    putLog(968, 'trace', '[' + singleDevice + '] captured state ' + action + ' (table showed ' + stateValue + '; actually was ' + singleDevice.currentState('switch') + ')', appLabel)
+    def stateMap = getStateMapSingle(singleDevice, action, appLabel)
+    mergeMapToTableSingle(singleDevice, 'state', stateMap, appLabel)
+    if(action == 'on') setDeviceSingle(singleDevice, appType, appId, appLabel)    // With device on, set levels
 }
 
 
-def combineMaps(map1, map2, map3 = '', map4 = '', map5 = '', appId = app.id){
+def combineMaps(map1, map2, map3 = '', map4 = '', map5 = '', appLabel = app.label){
     def returnMap = [:]
     if(map1) returnMap += map1
     if(map2) returnMap += map2
@@ -947,85 +982,71 @@ def combineMaps(map1, map2, map3 = '', map4 = '', map5 = '', appId = app.id){
     return returnMap
 }
 
-//THIS CAN BE REWRITTEN TO OVERWRITE WITH SUBKEYS FROM NEW MAP
+//Not used by Pico or Cube
+def mergeMapToTableMulti(multiDevice, oldTableName, newMap, appLabel = app.label){
+    if(!multiDevice) return
+    if(!newMap) return
+    multiDevice.each{singleDevice ->
+        mergeMapToTableSingle(singleDevice, oldTableName, newMap, appLabel)
+    }
+}
 
-// newMap in format of [[type:'brightness/temp/sat/hue', time:datetime as long, stopTime:datetime as long, addId:nnnn, appType:string], ETC]
+// newMap in format of [[type:'brightness/colorTemperature/saturation/hue', time:datetime as long, stopTime:datetime as long, addId:nnnn, appType:string], ETC]
 // Needs to rewrite atomicState dueto Hubitat fuckery
-def mergeMapToTable(singleDeviceId, oldTableName, newMap, appId = app.id){
-    if(!singleDeviceId) return
+def mergeMapToTableSingle(singleDevice, oldTableName, newMap, appLabel = app.label){
+    if(!singleDevice) return
     if(!newMap) return
     
     if(oldTableName != 'state' && oldTableName != 'nonSchedule' && oldTableName != 'schedule' && oldTableName != 'incremental') {
-        putLog(959, 'error', 'Invalid table name ' + oldTableName + ' sent to mergeMapToTable (ignore if new install)', appId)
+        putLog(1001, 'error', 'Invalid table name ' + oldTableName + ' sent to mergeMapToTableSingle (ignore if new install)', appLabel)
         return
     }
-
     def newTableName = oldTableName
     if(oldTableName == 'incremental') newTableName = 'schedule'
 
     def tempMap = [:]
     if(atomicState?."${newTableName}") tempMap = atomicState?."${newTableName}"
-
     if(newTableName == 'state') {
-        tempMap."${singleDeviceId}" = newMap
+        tempMap."${singleDevice.id}" = newMap
         atomicState."${newTableName}" =  tempMap
         return true
     }
-    if(!tempMap?."${singleDeviceId}") tempMap[(singleDeviceId)] = [:]
+    if(!tempMap?."${singleDevice.id}") tempMap[(singleDevice.id)] = [:]
     newMap.each{newKey, newValue->
-        tempMap."${singleDeviceId}"."${newKey}" = newValue
-        if(oldTableName == 'schedule') clearTableByDeviceAndType(singleDeviceId, 'nonSchedule', newKey, appId)    //On schedule start, clear non-schedule
+        if(newKey == 'brightness' && !checkIsDimmable(singleDevice)) return
+        if(newKey in ['hue', 'saturation'] && !checkIsColor(singleDevice)) return
+        if(newKey == 'colorTemperature' && !checkIsColorTemperature(singleDevice)) return
+        tempMap."${singleDevice.id}"."${newKey}" = newValue
+        if(oldTableName == 'schedule') clearTableByDeviceAndType(singleDevice.id, 'nonSchedule', newKey, appLabel)    //On schedule start, clear non-schedule
     }
     atomicState."${newTableName}" = tempMap
 }
 
-//Never used
-def clearTableByDeviceAndTypeAndAppId(singleDeviceId, tableName, type, appId = app.id){
-    if(!singleDeviceId) return
-    if(!atomicState?."${tableName}"?."${singleDeviceId}"?."${type}") return
-
-    newVar = atomicState."${tableName}"
-    if(!newVar) newVar = [:]
-    toRemove = []
-    newVar."${singleDeviceId}".each{key, value ->
-        if(tableName == 'nonSchedule') toRemove.add(key)
-        if(tableName == 'schedule') {
-            if(value?.'appId' == appId && key == type) {
-                toRemove.add(key)
-            }
-        }
-    }
-
-    toRemove.each{newVar."${singleDeviceId}".remove(it)}
-    atomicState."${tableName}" = newVar.findAll{ it.value!=[:] }
-}
-
-def clearTableByDeviceAndAppId(singleDeviceId, tableName, appId = app.id){
+// clearTableByDeviceAndAppId, clearTableByDeviceAndType and clearTableByAppId need to clear 'expected' (see setPriorEvent())
+def clearTableByDeviceAndAppId(singleDeviceId, tableName, appId, appLabel = app.label){
     if(!singleDeviceId) return
     if(!atomicState?."${tableName}"?."${singleDeviceId}") return
-    // if schedule, need to loop through and delete only itself (appId)
+    // if schedule, need to loop through and delete only itself (appLabel)
     def newVar = atomicState?."${tableName}"
     if(!newVar) newVar = [:]
     if(tableName == 'schedule') {
         toRemove = []
         newVar?."${singleDeviceId}".each{key, value -> 
-            if(value?.'appId'){
-                if(value?.'appId' == appId) {
-                    toRemove.add(key)
-                }
+            if(value == appId) {
+                toRemove.add(key)
             }
         }
+
         toRemove.each{newVar."${singleDeviceId}".remove(it)}
         atomicState.'schedule' = newVar.findAll{ it.value!=[:] }
         return true
     }
-
     newVar.remove(singleDeviceId)
     atomicState."${tableName}" = newVar.findAll{ it.value!=[:] }
     return true
 }
 
-def clearTableByDeviceAndType(singleDeviceId, tableName, type, appId = app.id){
+def clearTableByDeviceAndType(singleDeviceId, tableName, type, appLabel = app.label){
     if(!singleDeviceId) return
     if(!atomicState?."${tableName}"?."${singleDeviceId}"?."${type}") return
     def newVar = atomicState?."${tableName}"
@@ -1035,13 +1056,13 @@ def clearTableByDeviceAndType(singleDeviceId, tableName, type, appId = app.id){
     return true
 }
 
-def clearTableByAppId(tableName, appId = app.id){
+def clearTableByAppId(tableName, appId, appLabel = app.label){
     newVar = atomicState?."${tableName}"
     if(!newVar) newVar = [:]
     newVar?.each{key, value ->      // Devices
         toRemove = []
         newVar?."${key}".each{key2, value2 -> // Levels
-            if(value2?.'appId'){
+            if(value2 instanceof Map && value2?.'appId'){
                 if(value2?.'appId' == appId) {
                     toRemove.add(key2)
                 }
@@ -1053,180 +1074,215 @@ def clearTableByAppId(tableName, appId = app.id){
     return true
 }
 
-def updateTableCapturedLevel(singleDeviceId, type, newLevel, appId = app.id){
-    if(!newLevel) return
-    def tableLevel = atomicState?.'nonSchedule'?."${singleDeviceId}"?."${type}"
-    if(!tableLevel) tableLevel = atomicState?.'schedule'?."${singleDeviceId}"?."${type}"?.'currentLevel'
+def updateTableCapturedLevel(singleDevice, levelType, newLevel, appLabel = app.label){
+    if(newLevel == null) return
+    def tableLevel = atomicState?.'nonSchedule'?."${singleDevice.id}"?."${levelType}"
+    if(!tableLevel) tableLevel = atomicState?.'schedule'?."${singleDevice.id}"?."${levelType}"?.'currentLevel'
 
     if(!tableLevel){      // Exclude defaults (or maybe capture them as nonSchedule? Or have a separate table for them?)
-        if(type == 'brightness') tableLevel = CONSTDeviceDefaultBrightness()
-        if(type == 'temp') tableLevel = CONSTDeviceDefaultTemp()
-        if(type == 'sat') tableLevel = 100
-    }
-    if(newLevel == tableLevel) return
-    if(tableLevel) {
-        if(type == 'temp'){
-            if(Math.abs(newLevel - tableLevel) < 25) return
-        }
-        if(type == 'hue'){
-            if(Math.abs(newLevel - tableLevel) < 4) return
-        }
-        putLog(1074, 'trace', '[Device Id: ' + singleDeviceId + '] captured ' + type + ' to ' + newLevel + ' (current/table/default was ' + tableLevel + ')', appId)
+        if(levelType == 'brightness') tableLevel = CONSTDeviceDefaultBrightness()
+        if(levelType == 'colorTemperature') tableLevel = CONSTDeviceDefaultColorTemperature()
+        if(levelType == 'saturation') tableLevel = 100
     }
     
-    if((type == 'hue' || type == 'sat') && newLevel == 0) newLevel = 1
-    def levelMap = getNonScheduleLevelMap(type, newLevel, appId)
-    mergeMapToTable(singleDeviceId, 'nonSchedule', levelMap, appId)
+    if(!checkLevelDifferent(tableLevel,newLevel,levelType,appLabel)) return
+    putLog(1089, 'trace', '[Device Id: ' + singleDevice.id + '] captured ' + levelType + ' to ' + newLevel + ' (current/table/default was ' + tableLevel + ')', appLabel)
+    
+    if(newLevel == 0) newLevel++
+    def levelMap = [(levelType):newLevel]
+    mergeMapToTableSingle(singleDevice, 'nonSchedule', levelMap, appLabel)
 }
 
-def _getNextLevelDimmable(singleDevice, action, dimFactor = 1.61, appId = app.id){
+def _getNextLevelDimmable(singleDevice, action, numberOfSteps, pushType = 'push', appLabel = app.label){
     if(action != 'dim' && action != 'brighten') return
-    if(!dimFactor) dimFactor = 1.61
+    if(checkIsFan(singleDevice, appLabel)) return _getNextLevelFan(singleDevice, action, appLabel)
+    if(!checkIsDimmable(singleDevice, appLabel)) return
 
-    if(checkIsFan(singleDevice, appId)) return _getNextLevelFan(singleDevice, action, appId)
+    if(pushType != 'push' && pushType != 'hold') pushType = 'push' 
+    if(!numberOfSteps){
+        if(pushType == 'push') numberOfSteps = CONSTPushDimmingTotalSteps()
+        if(pushType == 'hold') numberOfSteps = CONSTHoldDimmingTotalSteps()
+    }
 
-    if(!checkIsDimmable(singleDevice, appId)) return
-    def oldLevel = getCurrentLevelFromTable(singleDevice.id, 'brightness', appId)
-    if(!oldLevel && checkIsOn(singleDevice, appId)) oldLevel = getCurrentLevelFromDevice(singleDevice, 'brightness', appId)
+    def multiplier = getOptimalGeometricProgressionFactor(numberOfSteps, pushType, appLabel)
+    reverse = false
+    if(action == 'dim') reverse = true
+    def levelsList = computeGeometricProgression(multiplier, numberOfSteps, reverse, appLabel)
+    def oldLevel = getCurrentLevelFromTable(singleDevice.id, 'brightness', appLabel)
+
+    if(!oldLevel && checkIsOn(singleDevice, appLabel)) oldLevel = getCurrentLevelFromDevice(singleDevice, 'brightness', appLabel)
     if(!oldLevel){
         if(action == 'brighten') return 1
         if(action == 'dim') return 100
     }
     if (action == 'dim'){
-        newLevel = Math.round(convertToInteger(oldLevel) / dimFactor)
-        if (newLevel == oldLevel) newLevel -= 1
-        if(newLevel < 1) newLevel = 1
+        newLevel = levelsList.find {it < oldLevel}
+        if(!newLevel) return 1
+        return newLevel
     }
-    if (action == 'brighten'){
-        newLevel = Math.round(convertToInteger(oldLevel) * dimFactor)
-        if (newLevel == oldLevel) newLevel++
-        if(newLevel > 100) newLevel = 100
-    }
-
+    newLevel = levelsList.find {it > oldLevel}
+    if(!newLevel) return 100
     return newLevel
 }
 
-def _getNextLevelFan(singleDevice, action, appId = app.id){
-    if(!checkIsFan(singleDevice, appId)) return
+def _getNextLevelFan(singleDevice, action, appLabel = app.label){
+    if(!checkIsFan(singleDevice, appLabel)) return
     if(action != 'dim' && action != 'brighten') return
-    def brightnessValue = atomicState?.'schedule'?."${singleDevice.id}"?.'brightness'?.'currentLevel'
-    if(brightnessValue) level = brightnessValue
-    if(!brightnessValue) level = getCurrentLevelFromDevice(singleDevice, 'brightness', appId)
+    def oldLevel = getCurrentLevelFromTable(singleDevice.id, 'brightness', appLabel)
+    if(!oldLevel && checkIsOn(singleDevice, appLabel)) oldLevel = getCurrentLevelFromDevice(singleDevice, 'brightness', appLabel)
 
     if(action == 'brighten'){
-        if(level == 'off') return 'low'
-        if(level == 'high') return 'off'
-        if(level == 'low' || level == 'medium-low') return 'medium'
-        if(level == 'medium' || level == 'medium-high') return 'high'
-        if(!level || level == 'off') return 'low'
+        if(oldLevel == 'off') return 'low'
+        if(oldLevel == 'high') return 'off'
+        if(oldLevel == 'low' || oldLevel == 'medium-low') return 'medium'
+        if(oldLevel == 'medium' || oldLevel == 'medium-high') return 'high'
+        if(!oldLevel || oldLevel == 'off') return 'low'
     }
-    if(!level) return
-    if(level == 'off') return 'high'
-    if(level == 'low') return 'off'
-    if(level == 'high') return 'medium'
-    if(level == 'medium-high') return 'medium'
-    if(level == 'medium') return 'low'
-    if(level == 'medium-low') return 'low'
+    if(!oldLevel) return
+    if(oldLevel == 'off') return 'high'
+    if(oldLevel == 'low') return 'off'
+    if(oldLevel == 'high') return 'medium'
+    if(oldLevel == 'medium-high') return 'medium'
+    if(oldLevel == 'medium') return 'low'
+    if(oldLevel == 'medium-low') return 'low'
 }
 
-// Finds the smallest factor (0.01 resolution, between 1.00 and 2.00) that takes a value from 1 to 100
-// in exactly numberOfSteps steps. If no factor gives an exact match, returns the closest one.
-// Returns null if numberOfSteps is outside the achievable range.
-// [Claude Sonnet 5.5]
-def computeOptiomalGeometricProgressionFactor(numberOfSteps, appId = app.id){
-    if(!numberOfSteps) return
+// Gets multiplier factor used in getOptimalGeometricProgressionFactor
+// Not used
+// [chatGPT]
+/*
+def computeOptimalGeometricProgressionFactor(numberOfSteps, appLabel = app.label) {
+    if(numberOfSteps == null) return null
+
     numberOfSteps = numberOfSteps as Integer
 
-    def maxSteps = computeGeometricProgressionSteps(1.0)   // slowest progression (+1 each step)
-    def minSteps = computeGeometricProgressionSteps(2.0)   // fastest progression (doubling)
-    if(numberOfSteps > maxSteps || numberOfSteps < minSteps) return
+    if(numberOfSteps < 2 || numberOfSteps > 30) return null
 
-    def bestFactor = 1.0
-    def bestDiff = null
-    // Integer loop (hundredths) avoids floating point drift from repeated += 0.01
-    for(int i = 100; i <= 200; i++){
-        def factor = i / 100.0
-        def steps = computeGeometricProgressionSteps(factor)
-        if(steps == numberOfSteps) return factor as double
-        def diff = Math.abs(steps - numberOfSteps)
-        if(bestDiff == null || diff < bestDiff){
-            bestDiff = diff
-            bestFactor = factor
+    // Search using six decimal places
+    for(int factor = 1000001; factor <= 10000000; factor++) {
+        double multiplier = factor / 1000000.0
+
+        def values = computeGeometricProgression(multiplier, false, appLabel)
+
+        if(values != null && values.size() == numberOfSteps) {
+            return multiplier
         }
     }
-    return bestFactor as double
+
+    return null
+}
+*/
+// Calculates list of values in a geometric progression from 1 to 100 (or reverse if specified) using the given multiplier and number of steps.
+// Returns list
+// Used by an fairly unneccesary info tip
+def computeGeometricProgression(multiplier, numberOfSteps, reverse = false, appLabel = app.label) {
+    if(multiplier == null || multiplier <= 1) return null
+    if(numberOfSteps == null) return null
+    numberOfSteps = numberOfSteps as Integer
+    if(numberOfSteps < 2 || numberOfSteps > 100) return null
+    def values = []
+    if(reverse){
+        double value = 100.0
+        int previousValue = 101
+        for(int i = 0; i < numberOfSteps - 1; i++) {
+            int remainingSteps = numberOfSteps - 1 - i
+            int roundedValue = Math.round(value) as Integer
+            // Enforce minimum decrement of 1
+            int maximumValue = previousValue - 1
+            // Reserve enough room to reach 1
+            int minimumValue = 1 + remainingSteps
+            roundedValue = Math.max(
+                minimumValue,
+                Math.min(maximumValue, roundedValue)
+            )
+            values << roundedValue
+            previousValue = roundedValue
+            value /= multiplier
+        }
+        values << 1
+    }
+    if(!reverse){
+        double value = 1.0
+        int previousValue = 0
+        for(int i = 0; i < numberOfSteps - 1; i++) {
+            int remainingSteps = numberOfSteps - 1 - i
+            int roundedValue = Math.round(value) as Integer
+            // Enforce minimum increment of 1
+            int minimumValue = previousValue + 1
+            // Reserve enough room to reach 100
+            int maximumValue = 100 - remainingSteps
+            roundedValue = Math.min(
+                maximumValue,
+                Math.max(minimumValue, roundedValue)
+            )
+            values << roundedValue
+            previousValue = roundedValue
+            value *= multiplier
+        }
+        values << 100
+    }
+    return values
+}
+
+def getOptimalGeometricProgressionFactor(numberOfSteps, pushType = 'push', appLabel = app.label){
+    if(numberOfSteps == null && pushType == 'push') numberOfSteps = CONSTPushDimmingTotalSteps()
+    if(numberOfSteps == null && pushType == 'hold') numberOfSteps = CONSTHoldDimmingTotalSteps()
+
+    numberOfSteps = numberOfSteps as Integer
+    if(numberOfSteps < 2) numberOfSteps = 2
+
+    def factors = getProgressionFactorsList()
+
+    int index = Math.min(numberOfSteps - 2, factors.size() - 1)
+    return factors[index]
+}
+
+def getProgressionFactorsList(){
+        return [100.0, 10.0, 4.6416, 3.1623, 2.5119, 2.1545, 1.9307, 1.7783, 1.6682, 1.5849,
+        1.52, 1.4678, 1.4252, 1.3895, 1.3594, 1.3336, 1.3112, 1.2916, 1.2743, 1.259,
+        1.2452, 1.2329, 1.2217, 1.2116, 1.2023, 1.1938, 1.186, 1.1788, 1.1722, 1.166,
+        1.1602, 1.1548, 1.1498, 1.1451, 1.1407, 1.1365, 1.1326, 1.1289, 1.1254, 1.1221,
+        1.1189, 1.1159, 1.1131, 1.1104, 1.1078, 1.1053, 1.103, 1.1007, 1.0986, 1.0965,
+        1.0945]
 }
 
 // computes the number of steps to get from 1 to 100 by x * 1.y
 // Returns null if factor is outside 1..2
-// [Claude Sonnet 5.5]
-def computeGeometricProgressionSteps(factor, appId = app.id){
-    if(factor == null) return
+// [chatGPT]
+def computeGeometricProgressionSteps(factor, appLabel = app.label){
+    if(!factor) return
+
     double dFactor = factor as double
-    if(dFactor < 1 || dFactor > 2) return
+    if(dFactor < 1.0) return
+    if(dFactor > 100) return
+
     long priorStep = 1
     int count = 0
-    while (priorStep < 100) {
+
+    while(priorStep < 100){
         long thisStep = Math.round(dFactor * priorStep)
-        if(thisStep > priorStep) {
-            priorStep = thisStep
-        } else {
-            priorStep++   // factor too small to move the rounded value, so advance by 1
-        }
+
+        if(thisStep <= priorStep) thisStep = priorStep + 1
+
+        priorStep = thisStep
         count++
     }
+
     return count
 }
 
-// Sets cron string based on:
-//      timeMillis = time from now in milliseconds, or
-//      timeValue = time in timestamp
-// Checks child app getDisabled
-// If active, passes cronString, functionName, and formated parameters back to child app, to set the schedule
-def scheduleChildEvent(timeMillis = 0, timeValue = '', functionName, parameters, appId = app.id){
-    // noPerformDisableCheck is reversed, so that null does not equal False
-    // true = not check, False = check
-    if(!appId) return
-    if(!timeMillis && !timeValue) return
-    if(!parameters) parameters = ''
-    if(timeMillis && timeMillis < 0) {
-        putLog(1193, 'warn', 'scheduleChildEvent given negative timeMillis from appId ' + appId + ' (' + functionName + ' timeMillis = ' + timeMillis + ')', appId)
-        return
-    }
-
-    def currentTimeMillis = ''
-    def targetTimeMillis = ''
-    def parametersMap = [:]
-
-    if(timeValue) {
-        currentTimeMillis = now()
-        targetTimeMillis = new Date(timeValue).time
-        timeMillis = targetTimeMillis - currentTimeMillis
-        if(timeMillis < 0) timeMillis += CONSTDayInMilli()
-    }
-
-    if(parameters) parametersMap = ['data':parameters]
-
-    childApps.find {Child->
-        if(Child.id == appId) {
-                if(!functionName) {
-                    putLog(1213, 'warn', 'scheduleChildEvent given null for functionName from appId ' + appId + ' (timeMillis = ' + timeMillis + ', timeValue = ' + timeValue + ')', appId)
-                    return
-                }
-                Child.setScheduleFromParent(timeMillis, functionName, parametersMap)
-                putLog(1217, 'debug', 'Scheduled ' + functionName + '(' + parameters + ')' + ' for ' + new Date(timeMillis + now()).format('hh:mma MM/dd ') + ' (in ' + Math.round(timeMillis / 1000) + ' seconds)', appId)
-        }
-    }
-}
-
-def convertToInteger(value, appId = app.id){
+def convertToInteger(value, appLabel = app.label){
+    if(value == null) return null
+    if(value instanceof Integer) return value
     if(value instanceof String && value.isInteger()) return value.toInteger()
-    return value
+    if(value instanceof String && value.isNumber()) return new BigDecimal(value).intValue()
+    int returnValue = value
+    return returnValue
 }
 
 // pauseActions is called AFTER a device change is made
 // Maybe this should be per device, not per app/action - but tracking that would take too much computing time
-def pauseActions(appId = app.id){
+def pauseActions(appLabel = app.label){
     lastAction = atomicState.'lastActionTime'
     if(!lastAction) lastAction = 0
     if((lastAction + CONSTDeviceActionDelayMillis()) < now()) {
@@ -1235,7 +1291,7 @@ def pauseActions(appId = app.id){
     }
 
     delayTime = CONSTDeviceActionDelayMillis() - (now() - lastAction)
-    putLog(1238, 'debug', 'Pausing execution: ' + delayTime + 'ms', appId)
+    putLog(1294, 'debug', 'Pausing execution: ' + delayTime + 'ms', appLabel)
     
     pauseExecution(delayTime)
     atomicState.'lastActionTime' = now()
@@ -1296,7 +1352,7 @@ def getCalendarYearDay(year, day, timeZone) {
 def getCalendarWeekday(Calendar cal, timeZone) {
     if(!cal) return null
 
-    def format = new java.text.SimpleDateFormat('EEEE')
+    def format = new java.text.SimpleDateFormat('EEEE', Locale.ENGLISH)
     format.setTimeZone(timeZone)
 
     return format.format(cal.getTime())
@@ -1319,7 +1375,10 @@ def getDateParts(dateString) {
     // Julian date
     if(value ==~ /\d{1,3}/) return [julian: convertToInteger(value)]
 
-    if(!(value ==~ /[\d\/.]+/)) return null
+    if(!(value ==~ /[\d\/.]+/)) {
+        atomicState.dateErrors += 'Warning: Invalid date "' + dateString + '".<br>'
+        return null
+    }
 
     def parts = value.split('[/.]', -1)
 
@@ -1339,12 +1398,14 @@ def getDateParts(dateString) {
     }
 
     def year = ''
-    if(parts.size() == 3) year = convertToInteger(parts[2])
-    if(year.toString().length() != 0 && year.toString().length() != 2 && year.toString().length() != 4) {
-        atomicState.dateErrors += 'Warning: Invalid year with "' + dateString + '".<br>'
-        return null
+    if(parts.size() > 2){
+        if(parts[2].toString().length() == 3 || parts[2].toString().length() > 4) {
+            atomicState.dateErrors += 'Warning: Invalid year with "' + dateString + '".<br>'
+            return null
+        }
+    	year = convertToInteger(parts[2])
+    	if(year.toString().length() == 1 || year.toString().length() == 2) year += 2000
     }
-    if(year.toString().length() == 2) year += 2000
 
     return [month: month, day: day, year: year]
 }
@@ -1360,7 +1421,7 @@ def setCalendarYear(Calendar source, year, timeZone) {
     )
 }
 
-def processDates(includeDates, excludeDates, days, retrieveErrors = true, appId = app.id) {
+def processDates(includeDates, excludeDates, days, retrieveErrors = true, appLabel = app.label) {
     timeZone = location.timeZone
     currentYear = getCurrentYear(timeZone)
 
@@ -1386,11 +1447,11 @@ def processDates(includeDates, excludeDates, days, retrieveErrors = true, appId 
 
         dateStringsList.each { dateString ->
             if(dateString.contains('-')) {
-                def rangeList = processDateStringRange(dateString, currentYear, timeZone, appId)
+                def rangeList = processDateStringRange(dateString, currentYear, timeZone, appLabel)
                 if(rangeList) includeList.addAll(rangeList)
             }
             if(!dateString.contains('-')) {
-                def cal = processDateStringIndividual(dateString, currentYear, timeZone, appId)
+                def cal = processDateStringIndividual(dateString, currentYear, timeZone, appLabel)
 
                 if(cal && cal.get(Calendar.YEAR) == currentYear) {
                     includeList.add(cal.get(Calendar.DAY_OF_YEAR))
@@ -1405,11 +1466,11 @@ def processDates(includeDates, excludeDates, days, retrieveErrors = true, appId 
 
         dateStringsList.each { dateString ->
             if(dateString.contains('-')) {
-                def rangeList = processDateStringRange( dateString, currentYear, timeZone, appId)
+                def rangeList = processDateStringRange( dateString, currentYear, timeZone, appLabel)
                 if(rangeList) excludeList.addAll(rangeList)
             }
             if(!dateString.contains('-')) {
-                def cal = processDateStringIndividual(dateString, currentYear, timeZone, appId)
+                def cal = processDateStringIndividual(dateString, currentYear, timeZone, appLabel)
 
                 if(cal && cal.get(Calendar.YEAR) == currentYear) {
                     excludeList.add(cal.get(Calendar.DAY_OF_YEAR))
@@ -1419,13 +1480,8 @@ def processDates(includeDates, excludeDates, days, retrieveErrors = true, appId 
     }
 
     // Days of the week
-    if(days && !includeDates) {
-        def daysList = []
-        includeList = includeList.findAll{ day ->
-            if(checkDateInDayList(day, days, currentYear, timeZone)) {
-                excludeList.add(day)
-            }
-        }
+    includeList = includeList.findAll{
+        checkDateInDayList(it, days, currentYear, timeZone)
     }
     includeList = includeList.findAll { !excludeList.contains(it) }
     finalList = includeList.unique().sort()
@@ -1438,7 +1494,7 @@ def processDates(includeDates, excludeDates, days, retrieveErrors = true, appId 
     return finalList
 }
 
-def processDateStringIndividual(dateString, currentYear, timeZone, appId = app.id) {
+def processDateStringIndividual(dateString, currentYear, timeZone, appLabel = app.label) {
     def parts = getDateParts(dateString)
     if(parts == null) return null
 
@@ -1457,13 +1513,14 @@ def processDateStringIndividual(dateString, currentYear, timeZone, appId = app.i
 
     if(cal) return cal
     atomicState.dateErrors += 'Warning: Invalid date "' + dateString + '".<br>'
+    return null
 }
 
-def processDateStringRange(dateString, currentYear, timeZone, appId = app.id) {
+def processDateStringRange(dateString, currentYear, timeZone, appLabel = app.label) {
     def dates = dateString.split('-', -1)
 
     if(dates.size() != 2) {
-        atomicState.dateErrors += 'Error: Invalid date range "' + dateString + '".<br>'
+        atomicState.dateErrors += 'Warning: Invalid date range "' + dateString + '".<br>'
         return null
     }
 
@@ -1476,16 +1533,28 @@ def processDateStringRange(dateString, currentYear, timeZone, appId = app.id) {
     def firstDate
     def secondDate
 
-    if(firstParts.julian && firstParts.month) {
-        atomicState.dateErrors += 'Error: You can mix regular dates and julian days within the same date range in "' + dateString +'".<br>'
+    if(firstParts.julian != null && secondParts.month) {
+        atomicState.dateErrors += 'Warning: You can\'t mix regular dates and julian days within the same date range in "' + dateString +'".<br>'
         return null
     }
-    if(secondParts.julian && secondParts.month) {
-        atomicState.dateErrors += 'Error: You can mix regular dates and julian days within the same date range in "' + dateString +'".<br>'
+    if(secondParts.julian && firstParts.month) {
+        atomicState.dateErrors += 'Warning: You can\'t mix regular dates and julian days within the same date range in "' + dateString +'".<br>'
         return null
+    }
+    if(firstParts.julian != null){
+        if(firstParts.julian < 1 || firstParts.julian > 366){
+            atomicState.dateErrors += 'Warning: Invalid date in range "' + dateString + '".<br>'
+            return null
+        }
+    }
+    if(secondParts.julian != null){
+        if(secondParts.julian < 1 || secondParts.julian > 366){
+            atomicState.dateErrors += 'Warning: Invalid date in range "' + dateString + '".<br>'
+            return null
+        }
     }
 
-    if(firstParts.julian || secondParts.julian) {
+    if(firstParts.julian != null || secondParts.julian != null) {
         def yearEnd = getCalendar(currentYear, 12, 31, timeZone)
         def daysInYear = yearEnd.get(Calendar.DAY_OF_YEAR)
         if(firstParts.julian > secondParts.julian) {
@@ -1497,29 +1566,50 @@ def processDateStringRange(dateString, currentYear, timeZone, appId = app.id) {
     }
 
     if(firstParts.year && !secondParts.year) {
-        atomicState.dateErrors += 'Error: Invalid date in range "' + dateString + '".<br>'
+        atomicState.dateErrors += 'Warning: Invalid date in range "' + dateString + '".<br>'
         return null
     }
-    // Reverse date range
+
+    // Reverse date ranges
     if(firstParts.year && secondParts.year && firstParts.year > secondParts.year) {
-        atomicState.dateErrors += 'Error: Invalid date range "' + dateString + '".<br>'
+        atomicState.dateErrors += 'Warning: Invalid date range "' + dateString + '".<br>'
         return null
     }
+    if(firstParts.year && secondParts.year && firstParts.year == secondParts.year && firstParts.month > secondParts.month) {
+        atomicState.dateErrors += 'Warning: Invalid date range "' + dateString + '".<br>'
+        return null
+    }
+    if(firstParts.year && secondParts.year && firstParts.year == secondParts.year && firstParts.month == secondParts.month && firstParts.day > secondParts.day) {
+        atomicState.dateErrors += 'Warning: Invalid date range "' + dateString + '".<br>'
+        return null
+    }
+
     // Future range
     if(firstParts.year && firstParts.year > currentYear) return null
     // Past range
-    if(secondParts.year && secondParts.year < currentYear) return null
+    if(secondParts.year && secondParts.year < currentYear) {
+        atomicState.dateErrors += 'Warning: The date range "' + dateString + '" is in the past.<br>'
+        return null
+    }
     // No years, cross 12/31, getDaysInRange for both parts of year 
     if(!firstParts.year && !secondParts.year && (firstParts.month > secondParts.month || (firstParts.month == secondParts.month && firstParts.day > secondParts.day))){
         // end of year, first-12/31
         firstDate = getCalendar(currentYear, firstParts.month, firstParts.day, timeZone)
         secondDate = getCalendar(currentYear, 12, 31, timeZone)
         listOfDays.addAll(getDaysInRange(firstDate, secondDate, currentYear))
+        if(listOfDays.isEmpty()) {
+            atomicState.dateErrors += 'Warning: Invalid date range "' + dateString + '".<br>'
+            return null
+        }
 
         // start of year, 1/1-second
         firstDate = getCalendar(currentYear, 1, 1, timeZone)
         secondDate = getCalendar(currentYear, secondParts.month, secondParts.day, timeZone)
         listOfDays.addAll(getDaysInRange(firstDate, secondDate, currentYear))
+        if(listOfDays.isEmpty()) {
+            atomicState.dateErrors += 'Warning: Invalid date range "' + dateString + '".<br>'
+            return null
+        }
 
         return listOfDays
     }
@@ -1537,6 +1627,11 @@ def processDateStringRange(dateString, currentYear, timeZone, appId = app.id) {
     // Construct and validate dates using their assigned years
     firstDate = getCalendar(currentYear, firstParts.month, firstParts.day, timeZone)
     secondDate = getCalendar(currentYear, secondParts.month, secondParts.day, timeZone)
+
+    if(!firstDate || !secondDate) {
+        atomicState.dateErrors += 'Warning: Invalid date in range "' + dateString + '".<br>'
+        return null
+    }
 
     return getDaysInRange(firstDate, secondDate, currentYear)
 }
@@ -1594,7 +1689,7 @@ def cleanDateString(dateString) {
         .replaceAll('\\s', '')
 }
 
-def getDateProcessingErrors(appId = app.id) {
+def getDateProcessingErrors(appLabel = app.label) {
     def returnValue = atomicState.dateErrors
     atomicState.remove('dateErrors')
     return returnValue
@@ -1602,43 +1697,46 @@ def getDateProcessingErrors(appId = app.id) {
 
 // Returns true if now is between two times
 // Returns true for null values
-def checkNowBetweenTimes(startTime, stopTime, appId = app.id){
+def checkNowBetweenTimes(startTime, stopTime, appLabel = app.label){
     if(startTime == null) return true
     if(stopTime == null) return true
-
-    currentTime = getTimeOfDayInMillis(now(), appId)
-
     if(startTime == stopTime) return true
+    currentTime = getTimeOfDayInMillis(now(), appLabel)
 
-    if(startTime < currentTime && stopTime > currentTime) return true
-    if(startTime < currentTime && stopTime < startTime) return true
-    if(startTime > currentTime && stopTime > currentTime && startTime > stopTime) return true
+    if(startTime < stopTime) {
+        if(currentTime >= startTime && currentTime < stopTime) return true
+        return false
+    }
+
+    if(currentTime >= startTime) return true
+    if(currentTime < stopTime) return true
+    return false
 }
 
-def getPrintDateTimeFormat(datetime, appId = app.id){
+def getPrintDateTimeFormat(datetime, appLabel = app.label){
     return new Date(datetime).format('h:mma MMM dd, yyyy', location.timeZone)
 }
 
-def getSunriseSunset(type, appId = app.id){
+def getSunriseSunset(type, appLabel = app.label){
     if(!type) return
-    if(type == 'sunrise') return getSunrise('', appId)
-    if(type == 'sunset') return getSunset('', appId)
+    if(type == 'sunrise') return getSunrise('', appLabel)
+    if(type == 'sunset') return getSunset('', appLabel)
 }
 
 // Returns date/time of sunrise in format of yyyy-MM-dd'T'HH:mm:ss.SSSZZZZ
 // negative is true of false
-def getSunrise(offset = false, appId = app.id){
+def getSunrise(offset = false, appLabel = app.label){
     if(offset) return getSunriseAndSunset().sunrise.getTime() + (offset * CONSTMinuteInMilli())
     if(!offset) return getSunriseAndSunset().sunrise.getTime()
 }
 
 // Returns date/time of sunset in format of yyyy-MM-dd'T'HH:mm:ss.SSSZZZZ
-def getSunset(offset = false, appId = app.id){
+def getSunset(offset = false, appLabel = app.label){
     if(offset) return getSunriseAndSunset().sunset.getTime() + (offset * CONSTMinuteInMilli())
     if(!offset) return getSunriseAndSunset().sunset.getTime()
 }
 
-def checkToday(time, appId = app.id){
+def checkToday(time, appLabel = app.label){
     if(time + CONSTDayInMilli() > now()) return true
 }
 
@@ -1702,18 +1800,16 @@ Use cases:<br>\
         displayInfo(magicCubeText)
     }
 }
-                                                                                                       
-def checkLog(type, logLevel){
-    switch(type) {
+
+def checkLog(logType, logLevel = 0){
+    if(!logLevel) logLevel = getLogLevel()
+    switch(logType) {
         case 'error':
         if(logLevel > 0) return true
-        break
         case 'warn':
         if(logLevel > 1) return true
-        break
         case 'info':
         if(logLevel > 2) return true
-        break
         case 'trace':
         if(logLevel > 3) return true
         case 'debug':
@@ -1726,24 +1822,19 @@ def checkLog(type, logLevel){
 //lineNumber should be a number, but can be text
 //message is the log message, and is not required
 //type is the log type: error, warn, info, debug, or trace, not required; defaults to trace
-def putLog(lineNumber, type = 'trace', message, appId = app.id, isChild = null){
-    logLevel = 5
-    if(appId == app.id) logLevel = getLogLevel()
-    if(appId != app.id){
-        appLabel = 'new app'
-        if(getChildAppById(appId)) appLabel = (getChildAppById(appId)).label
-        if(getChildAppById(appId)) logLevel = (getChildAppById(appId)).getLogLevel()
-    }
+def putLog(lineNumber, logType, message, appLabel = null, logLevel = null, isChild = false){
+    if(logLevel != null && getLogLevel() > logLevel) logLevel = getLogLevel()	// Override lower child level with parent
+    if(logLevel == null) logLevel = getLogLevel()
+    if(!checkLog(logType, logLevel)) return 
     
-    if(!checkLog(type, logLevel)) return
-    if(isChild)  text = '[' + appLabel + ' :: ' + lineNumber + '] -- ' + message
-    if(!isChild && appId != app.id) text = '[' + appLabel + '] [Master :: ' + lineNumber + '] -- ' + message        // Within parent, but called from app
-    if(!isChild && appId == app.id) text = '[Master :: ' + lineNumber + '] -- ' + message        // Within parent, and not called from app
+    if(!isChild) text = '[' + appLabel + ' :: ' + lineNumber + '] -- ' + message     // Log directly from child app
+    if(isChild && !appLabel) text = '[Master :: ' + lineNumber + '] -- ' + message        // Within parent, and not called from app
+    if(isChild && appLabel) text = '[' + appLabel + '] [Master :: ' + lineNumber + '] -- ' + message        // Within parent, but called from app
 
-    if(type == 'error') text = '<font color="red">' + text + '</font>'
-    if(type == 'warn') text = '<font color="brown">' + text + '</font>'
+    if(logType == 'error') text = '<font color="red">' + text + '</font>'
+    if(logType == 'warn') text = '<font color="brown">' + text + '</font>'
 
-    switch(type) {
+    switch(logType) {
         case 'error':
         log.error(text)
         return
